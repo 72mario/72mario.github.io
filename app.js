@@ -2,10 +2,20 @@
 {
 const $ = id => document.getElementById(id);
 const START = [49.9, 7.5];
+const FASSUNG = '3 (26.12.2026)';
 const FARBEN = {
   Buche: '#c99a5b', Eiche: '#e3c93f', Fichte: '#5b7fb5', Douglasie: '#a27bb8', Kiefer: '#d98a7a', Lärche: '#e58fb0', Tanne: '#3f9c9c',
-  Etablierung: '#d9ecc4', Qualifizierung: '#a5d07f', Dimensionierung: '#5fa84f', Reife: '#2c7a3f', Generationenwechsel: '#b98a4a'
+  Etablierung: '#d9ecc4', Qualifizierung: '#a5d07f', Dimensionierung: '#5fa84f', Reife: '#2c7a3f', Generationenwechsel: '#b98a4a', Zerfallsphase: '#8d6e52', 'Übriges Laubholz': '#8fbf6a', 'Übriges Nadelholz': '#6f8f8a', Blöße: '#f1efe6'
 };
+// Kürzel der Forsteinrichtung: [Anzeige, Gruppe für die Farbe]
+const LB = 'Übriges Laubholz', NB = 'Übriges Nadelholz';
+const ARTEN = {
+  Bu: ['Buche', 'Buche'], TEi: ['Traubeneiche', 'Eiche'], SEi: ['Stieleiche', 'Eiche'], REi: ['Roteiche', 'Eiche'], Fi: ['Fichte', 'Fichte'], Dou: ['Douglasie', 'Douglasie'], Ki: ['Kiefer', 'Kiefer'],
+  eLä: ['Europäische Lärche', 'Lärche'], jLä: ['Japanische Lärche', 'Lärche'], Ta: ['Tanne', 'Tanne'], AGr: ['Abies grandis', 'Tanne'], APr: ['Abies procera', 'Tanne'], üTa: ['Übrige Tannen', 'Tanne'], üNb: ['Übriges Nadelholz', NB],
+  Hbu: ['Hainbuche', LB], BAh: ['Bergahorn', LB], SAh: ['Spitzahorn', LB], Es: ['Esche', LB], Erl: ['Erle', LB], Bir: ['Birke', LB], Kir: ['Kirsche', LB], Lin: ['Linde', LB], Asp: ['Aspe', LB], Pap: ['Pappel', LB], Wei: ['Weide', LB],
+  Nus: ['Nussbaum', LB], Rob: ['Robinie', LB], Eka: ['Edelkastanie', LB], Meb: ['Mehlbeere', LB], Ülb: ['Übriges Laubholz', LB], Bloesse: ['Blöße', 'Blöße']
+};
+const PHASEN = { Etb: 'Etablierung', Qua: 'Qualifizierung', Dim: 'Dimensionierung', Rei: 'Reife', Reifephase: 'Reife', Blö: 'Blöße' };
 const NOTIZARTEN = ['Allgemein', 'Verkehrssicherung', 'Käferholz', 'Polter', 'Kultur und Pflege', 'Wegeschaden', 'Jagd'];
 const zahl = (n, st = 1) => Number.isFinite(+n) ? (+n).toLocaleString('de-DE', { maximumFractionDigits: st }) : '–';
 
@@ -29,7 +39,7 @@ async function db(lager, art, ...werte) {
 
 // ---------- Zustand ----------
 let revier, flaechen = [], notizen = [], gewaehlt = null, ort = null, wache = null, folgen = false, notizOrt = null;
-let ebenen = { flaechen: true, farbe: 'baumart', namen: true, notizen: true, luftbild: false };
+let ebenen = { flaechen: true, farbe: 'baumart', namen: true, notizen: true, luftbild: false, zeichnungen: true, farbeLuft: false };
 const sicht = { x: 0, y: 0, z: 1 };               // Mitte in Web-Mercator-Metern, Meter je Bildpunkt
 const R = 6378137;
 const merc = (lon, lat) => [R * lon * Math.PI / 180, R * Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360))];
@@ -80,6 +90,20 @@ function pruefe(d) {
   }
   return d;
 }
+// Bestandesdaten stehen in der Revierdatei als Text im Kommentar. Nur vollständig lesbare Einträge werden übernommen.
+const EINTRAG = /^(.+?), ([^,]+?)(?:, (–|\d+) J\.)?: ([\d.,]+) ha, Vorrat ([\d.,]+) Efm, Zuwachs ([\d.,]+) Efm\/J, (Einschlag|Ansatz) ([\d.,]+) Efm(?:\/ha)?$/;
+function liesBestand(p) {
+  const text = String(p.kommentar || ''), m = text.match(/^(.*?) ?Bestandesdaten für den ganzen Waldort(, Zuordnung zur Fläche unsicher)?: (.+)$/s);
+  if (Array.isArray(p.bestand) || !m) return { bestand: Array.isArray(p.bestand) ? p.bestand : [], kommentar: text };
+  const wert = s => +s.replace(/\./g, '').replace(',', '.'), bestand = [];
+  for (const t of m[3].split(' | ')) {
+    const e = t.match(EINTRAG);
+    if (!e) return { bestand: [], kommentar: text };
+    const ha = wert(e[4]), art = ARTEN[e[1]] || [e[1], ''], planung = wert(e[8]);
+    bestand.push({ name: art[0], baumart: art[1], phase: PHASEN[e[2]] || e[2], alter: e[3] && e[3] !== '–' ? +e[3] : null, flaeche_ha: ha, vorrat: wert(e[5]), zuwachs: wert(e[6]), einschlag_efm: e[7] === 'Einschlag' ? planung : planung * ha, ansatz: e[7] === 'Ansatz' ? planung : null });
+  }
+  return { bestand, kommentar: m[1], ganzerWaldort: true, unsicher: !!m[2] };
+}
 function setzeRevier(d) {
   revier = d;
   flaechen = d.features.map(f => {
@@ -87,9 +111,9 @@ function setzeRevier(d) {
     const alle = polys.flatMap(p => p[0]);
     const xs = alle.map(c => c[0]), ys = alle.map(c => c[1]);
     const box = [xs.reduce((a, b) => Math.min(a, b)), ys.reduce((a, b) => Math.min(a, b)), xs.reduce((a, b) => Math.max(a, b)), ys.reduce((a, b) => Math.max(a, b))];
-    const bestand = Array.isArray(f.properties.bestand) ? f.properties.bestand : [];
+    const gelesen = liesBestand(f.properties), bestand = gelesen.bestand;
     const haupt = bestand.reduce((a, b) => !a || +b.flaeche_ha > +a.flaeche_ha ? b : a, null);
-    const flaeche = { p: f.properties, polys, box, bestand, haupt };
+    const flaeche = { p: f.properties, polys, box, haupt, ...gelesen };
     flaeche.mitte = textpunkt(flaeche);
     return flaeche;
   });
@@ -133,6 +157,7 @@ function zeigeBox(b, rand = 1.12) {
   zeichne();
   ladeLuftbild();
 }
+function zeigeStart() { entwurf?.punkte.length ? zeigeBox(alsFlaeche(entwurf).box.map((v, i) => v + (i < 2 ? -50 : 50)), 1.3) : zeigeAlles(); }
 function zeigeAlles() {
   zeigeBox(flaechen.reduce((a, f) => [Math.min(a[0], f.box[0]), Math.min(a[1], f.box[1]), Math.max(a[2], f.box[2]), Math.max(a[3], f.box[3])], [Infinity, Infinity, -Infinity, -Infinity]));
 }
@@ -143,12 +168,20 @@ function ladeLuftbild() {
   clearTimeout(bildUhr);
   if (!ebenen.luftbild) return;
   bildUhr = setTimeout(() => {
-    const nr = ++bildNr, [x0, y1] = vomSchirm(0, 0), [x1, y0] = vomSchirm(breite, hoehe), box = [x0, y0, x1, y1];
-    const i = new Image(), f = Math.min(2, devicePixelRatio || 1);
-    i.onload = () => { if (nr === bildNr) { bild = { i, box }; zeichne(); } };
-    i.onerror = () => { if (nr === bildNr) melde('Luftbild nicht erreichbar. Die Karte funktioniert weiter ohne Luftbild.'); };
-    i.src = 'https://geo4.service24.rlp.de/wms/rp_dop20.fcgi?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=rp_dop20&STYLES=&CRS=EPSG:3857&FORMAT=image/jpeg'
+    const nr = ++bildNr, [x0, y1] = vomSchirm(0, 0), [x1, y0] = vomSchirm(breite, hoehe), box = [x0, y0, x1, y1], f = Math.min(2, devicePixelRatio || 1);
+    const adresse = 'https://geo4.service24.rlp.de/wms/rp_dop20.fcgi?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=rp_dop20&STYLES=&CRS=EPSG:3857&FORMAT=image/jpeg'
       + `&BBOX=${box.map(v => v.toFixed(2)).join(',')}&WIDTH=${Math.round(breite * f)}&HEIGHT=${Math.round(hoehe * f)}`;
+    const hole = versuch => {
+      const i = new Image();
+      i.onload = () => { if (nr === bildNr) { bild = { i, box }; zeichne(); } };
+      i.onerror = () => {
+        if (nr !== bildNr) return;
+        if (versuch < 3) setTimeout(() => { if (nr === bildNr && ebenen.luftbild) hole(versuch + 1); }, versuch * 1200);
+        else melde('Luftbild nicht erreichbar. Die Karte funktioniert weiter ohne Luftbild.');
+      };
+      i.src = adresse + (versuch > 1 ? '&VERSUCH=' + versuch : '');
+    };
+    hole(1);
   }, 350);
 }
 
@@ -180,13 +213,15 @@ function male() {
     const [a, b] = aufSchirm([bild.box[0], bild.box[3]]), [c, d] = aufSchirm([bild.box[2], bild.box[1]]);
     stift.drawImage(bild.i, a, b, c - a, d - b);
   }
+  const [l0, u0] = vomSchirm(0, hoehe), [l1, u1] = vomSchirm(breite, 0);
   if (ebenen.flaechen) for (const f of flaechen) {
+    if (f.box[0] > l1 || f.box[2] < l0 || f.box[1] > u1 || f.box[3] < u0) continue;
     stift.beginPath();
     for (const poly of f.polys) for (const r of poly) {
       r.forEach((c, i) => { const [x, y] = aufSchirm(c); i ? stift.lineTo(x, y) : stift.moveTo(x, y); });
       stift.closePath();
     }
-    const farbe = ebenen.farbe !== 'keine' && f.haupt && FARBEN[f.haupt[ebenen.farbe]];
+    const farbe = ebenen.farbe !== 'keine' && (!foto || ebenen.farbeLuft) && f.haupt && FARBEN[f.haupt[ebenen.farbe]];
     if (farbe) { stift.globalAlpha = foto ? 0.35 : 0.75; stift.fillStyle = farbe; stift.fill('evenodd'); stift.globalAlpha = 1; }
     stift.lineWidth = f === gewaehlt ? 5 : 1.5;
     stift.strokeStyle = f === gewaehlt ? '#c8102e' : foto ? '#ffe600' : '#17402f';
@@ -197,6 +232,8 @@ function male() {
     const [x, y] = aufSchirm(f.mitte);
     if (x > -30 && y > -30 && x < breite + 30 && y < hoehe + 30) schrift(name(f), x, y, 15);
   }
+  if (ebenen.zeichnungen) for (const z of zeichnungen) if (z.id !== entwurf?.id) maleZeichnung(z);
+  if (entwurf) maleZeichnung(entwurf, true);
   if (ebenen.notizen) for (const n of notizen) {
     const [x, y] = aufSchirm(merc(n.lon, n.lat));
     nadel(x, y, '#c8102e');
@@ -239,6 +276,8 @@ karte.addEventListener('pointerdown', e => {
   try { karte.setPointerCapture(e.pointerId); } catch {}
   if (!finger.size) weg = 0;
   finger.set(e.pointerId, stelle(e));
+  ziehe = -1;
+  if (entwurf && !laeuft && finger.size === 1 && $('blatt').hidden) ziehe = naherPunkt(...stelle(e));
   if (finger.size === 2) { const [a, b] = [...finger.values()]; abstand = Math.hypot(a[0] - b[0], a[1] - b[1]); weg = 99; }
 });
 karte.addEventListener('pointermove', e => {
@@ -247,6 +286,11 @@ karte.addEventListener('pointermove', e => {
   finger.set(e.pointerId, neu);
   weg += Math.hypot(neu[0] - alt[0], neu[1] - alt[1]);
   if (weg < 8) return;
+  if (ziehe >= 0) {
+    entwurf.punkte[ziehe] = geo(...vomSchirm(...neu));
+    punktWahl = ziehe;
+    return zeigeLeiste();
+  }
   folgen = false;
   sicht.x -= (neu[0] - alt[0]) * sicht.z / n;
   sicht.y += (neu[1] - alt[1]) * sicht.z / n;
@@ -260,44 +304,73 @@ karte.addEventListener('pointermove', e => {
 });
 const los = e => {
   if (!finger.delete(e.pointerId)) return;
+  if (ziehe >= 0) {
+    const i = ziehe;
+    ziehe = -1;
+    if (!entwurf) return;
+    if (weg >= 8) return merkeEntwurf();
+    if (i === 0 && entwurf.art === 'flaeche' && entwurf.punkte.length > 2) return melde('Die Fläche schließt sich von selbst. Tippe auf „Fertig“.');
+    punktWahl = i;
+    return zeigeLeiste();
+  }
   if (e.type === 'pointerup' && !finger.size && weg < 8) tippe(...stelle(e));
 };
 karte.addEventListener('pointerup', los);
 karte.addEventListener('pointercancel', los);
 karte.addEventListener('wheel', e => { e.preventDefault(); zoom(e.deltaY > 0 ? 1.2 : 1 / 1.2, ...stelle(e)); }, { passive: false });
 function tippe(px, py) {
+  if (entwurf) {
+    if (!$('blatt').hidden) return;
+    if (laeuft) return melde('Beim Ablaufen setzt das GPS die Punkte. Zum Tippen erst „Anhalten“.');
+    const [x, y] = vomSchirm(px, py);
+    return setzePunkt(geo(x, y));
+  }
   if (ebenen.notizen) for (const n of notizen) {
     const [x, y] = aufSchirm(merc(n.lon, n.lat));
     if (Math.hypot(px - x, py - (y - 14)) < 22) return zeigeNotiz(n);
   }
+  const z = ebenen.zeichnungen && [...zeichnungen].reverse().find(z => linieNah(z, px, py));
+  if (z) return zeigeZeichnung(z);
   const p = vomSchirm(px, py), f = flaecheBei(p);
-  f ? zeigeWaldort(f, p) : blattZu();
+  if (f) return zeigeWaldort(f, p);
+  const innen = ebenen.zeichnungen && zeichnungen.find(z => zeichnungTrifft(z, p));
+  innen ? zeigeZeichnung(innen) : blattZu();
 }
 
 // ---------- Blätter ----------
 function zeigeWaldort(f, p) {
   gewaehlt = f;
   notizOrt = null;
-  const k = bau('div', null, 'kennzahlen'), ha = f.bestand.reduce((s, b) => s + (+b.flaeche_ha || 0), 0);
-  const mittel = feld => ha ? f.bestand.reduce((s, b) => s + (+b[feld] || 0) * (+b.flaeche_ha || 0), 0) / ha : NaN;
-  for (const [wert, text] of [[zahl(f.p.flaeche_ha) + ' ha', 'Fläche'], [zahl(mittel('vorrat_vfm_ha'), 0), 'Vorrat Vfm/ha'], [zahl(mittel('einschlag_efm_ha'), 0), 'Einschlag Efm/ha']]) {
+  const k = bau('div', null, 'kennzahlen'), summe = tun => f.bestand.reduce((s, b) => s + (+tun(b) || 0), 0), ha = summe(b => b.flaeche_ha);
+  const kopfwerte = [[zahl(f.p.flaeche_ha, f.ganzerWaldort ? 2 : 1) + ' ha', f.ganzerWaldort ? 'Diese Teilfläche' : 'Fläche']];
+  if (f.ganzerWaldort) kopfwerte.push([ha ? zahl(summe(b => b.vorrat) / ha, 0) : '–', 'Vorrat Efm/ha'], [ha ? zahl(summe(b => b.einschlag_efm) / ha, 0) : '–', 'Planung Efm/ha']);
+  else if (f.bestand.length) kopfwerte.push([zahl(summe(b => b.vorrat_vfm_ha * b.flaeche_ha) / ha, 0), 'Vorrat Vfm/ha'], [zahl(summe(b => b.einschlag_efm_ha * b.flaeche_ha) / ha, 0), 'Einschlag Efm/ha']);
+  for (const [wert, text] of kopfwerte) {
     const d = bau('div');
     d.append(bau('b', wert), bau('span', text));
     k.append(d);
   }
   const teile = [];
   if (revier.beispiel) teile.push(bau('p', 'Erfundene Beispieldaten', 'leise'));
-  teile.push(k, bau('h2', 'Baumarten'));
+  teile.push(k);
+  const eigeneZ = ebenen.zeichnungen && p ? zeichnungen.filter(z => zeichnungTrifft(z, p)) : [];
+  if (eigeneZ.length) teile.push(reihe(...eigeneZ.map(z => knopf(`${z.name}: ${kurzwert(z)}`, () => zeigeZeichnung(z)))));
+  if (f.ganzerWaldort) {
+    teile.push(bau('h2', 'Baumarten im ganzen Waldort'), bau('p', `${zahl(ha)} ha, Vorrat ${zahl(summe(b => b.vorrat), 0)} Efm, Zuwachs ${zahl(summe(b => b.zuwachs))} Efm/J, Planung ${zahl(summe(b => b.einschlag_efm), 0)} Efm.`));
+    if (f.unsicher) teile.push(bau('p', 'Unsicher, ob diese Bestandesdaten zu dieser Fläche gehören.', 'warnung'));
+  } else teile.push(bau('h2', 'Baumarten'));
   for (const b of f.bestand) {
     const d = bau('div', null, 'bestand'), kopf = bau('b'), i = bau('i');
     i.style.background = FARBEN[b.baumart] || '#ccc';
-    kopf.append(i, `${b.baumart}, ${zahl(b.alter, 0)} Jahre`);
-    d.append(kopf, bau('span', `${b.phase}, ${zahl(b.flaeche_ha)} ha. Vorrat ${zahl(b.vorrat_vfm_ha, 0)} Vfm/ha, Zuwachs ${zahl(b.zuwachs_vfm_ha)} Vfm/ha/J, geplanter Einschlag ${zahl(b.einschlag_efm_ha, 0)} Efm/ha.`));
+    kopf.append(i, `${b.name || b.baumart}${b.alter != null ? `, ${zahl(b.alter, 0)} Jahre` : ''}`);
+    d.append(kopf, bau('span', f.ganzerWaldort
+      ? `${b.phase === b.name ? '' : b.phase + ', '}${zahl(b.flaeche_ha)} ha. Vorrat ${zahl(b.vorrat, 0)} Efm, Zuwachs ${zahl(b.zuwachs)} Efm/J, Planung ${b.ansatz != null ? zahl(b.ansatz, 0) + ' Efm/ha' : zahl(b.einschlag_efm, 0) + ' Efm'}.`
+      : `${b.phase}, ${zahl(b.flaeche_ha)} ha. Vorrat ${zahl(b.vorrat_vfm_ha, 0)} Vfm/ha, Zuwachs ${zahl(b.zuwachs_vfm_ha)} Vfm/ha/J, geplanter Einschlag ${zahl(b.einschlag_efm_ha, 0)} Efm/ha.`));
     teile.push(d);
   }
   if (!f.bestand.length) teile.push(bau('p', 'Keine Bestandesdaten hinterlegt.'));
   if (f.p.waldfunktionen?.length) teile.push(bau('h2', 'Waldfunktionen'), bau('p', [].concat(f.p.waldfunktionen).join(', ')));
-  if (f.p.kommentar) teile.push(bau('h2', 'Kommentar'), bau('p', f.p.kommentar));
+  if (f.kommentar) teile.push(bau('h2', 'Kommentar'), bau('p', f.kommentar));
   const eigene = notizen.filter(n => n.waldort === name(f));
   if (eigene.length) { teile.push(bau('h2', 'Eigene Notizen')); eigene.forEach(n => teile.push(notizzeile(n))); }
   teile.push(reihe(knopf('Notiz an dieser Stelle', () => neueNotiz(p || f.mitte), 'haupt')));
@@ -332,10 +405,9 @@ function zeigeNotiz(n) {
 function neueNotiz(p) {
   gewaehlt = null;
   notizOrt = p;
-  const f = flaecheBei(p), art = bau('select'), text = bau('textarea');
+  const f = flaecheBei(p), art = bau('select'), text = bau('textarea'), feld = eingabe;
   NOTIZARTEN.forEach(a => art.append(bau('option', a)));
   text.placeholder = 'Was ist hier zu tun?';
-  const feld = (t, e) => { const l = bau('label', null, 'feld'); l.append(bau('span', t), e); return l; };
   blatt('Neue Notiz', bau('p', f ? 'Waldort ' + name(f) : 'Außerhalb der Waldorte', 'leise'), feld('Art', art), feld('Text', text),
     bau('p', 'Bitte keine Namen oder andere Personendaten eintragen.', 'leise'),
     reihe(knopf('Speichern', async () => {
@@ -370,7 +442,7 @@ function zeigeEbenen() {
   const l = bau('label', null, 'feld');
   l.append(bau('span', 'Einfärbung'), wahl);
   legen();
-  blatt('Ebenen', haken('flaechen', 'Waldeinteilung'), haken('namen', 'Waldortbezeichnung'), haken('notizen', 'Eigene Notizen'), haken('luftbild', 'Luftbild DOP20, Juni 2025 (braucht Netz)'),
+  blatt('Ebenen', haken('flaechen', 'Waldeinteilung'), haken('namen', 'Waldortbezeichnung'), haken('notizen', 'Eigene Notizen'), haken('zeichnungen', 'Eigene Zeichnungen'), haken('luftbild', 'Luftbild DOP20, Juni 2025 (braucht Netz)'), haken('farbeLuft', 'Farben auch über dem Luftbild'),
     bau('p', 'Beim Luftbild erfährt der Kartendienst des Landes, welchen Kartenausschnitt du ansiehst. Bestandesdaten und Notizen werden nicht übertragen.', 'leise'), l, legende);
   zeichne();
 }
@@ -383,7 +455,10 @@ function zeigeListe() {
 }
 async function sichere() {
   const inhalt = JSON.stringify({ type: 'FeatureCollection', name: 'FE mobil Notizen', features: notizen.map(({ lat, lon, ...p }) => ({ type: 'Feature', properties: { ...p, zeit: new Date(p.zeit).toISOString() }, geometry: { type: 'Point', coordinates: [lon, lat] } })) }, null, 1);
-  const t = new Date(), datei = new File([inhalt], `FE-Notizen_${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}.json`, { type: 'application/json' });
+  gib(new File([inhalt], `FE-Notizen_${tag()}.json`, { type: 'application/json' }));
+}
+function tag() { const t = new Date(); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; }
+async function gib(datei) {
   if (navigator.canShare?.({ files: [datei] })) {
     try { await navigator.share({ files: [datei] }); return; } catch (e) { if (e.name === 'AbortError') return; }
   }
@@ -399,6 +474,7 @@ function zeigeDaten() {
   const teile = [bau('p', `${revier.name || 'Eigene Daten'}: ${flaechen.length} Waldorte, ${zahl(ha)} ha, Stand ${revier.stand || 'unbekannt'}.`),
     bau('p', 'Eine geladene Datei bleibt auf diesem Gerät. Die App hat keinen Weg, sie ins Internet zu schicken.', 'leise'),
     bau('p', 'Echte Einrichtungsdaten erst laden, wenn das Forstamt schriftlich zugestimmt hat.'),
+    bau('p', `Fassung der App: ${FASSUNG}`, 'leise'),
     reihe(knopf('Revierdatei laden', () => $('datei').click(), 'haupt'))];
   if (revier.beispiel) teile.push(bau('p', 'Zum Ausprobieren des Standorts kann der Musterwald um dich herum gelegt werden.', 'leise'), reihe(knopf('Musterwald hierher legen', () => ort ? legeBeispiel(ort.lat, ort.lon) : melde('Bitte zuerst „Mein Standort“ einschalten.'))));
   else {
@@ -430,10 +506,311 @@ $('datei').onchange = async e => {
   } catch (f) { melde(f instanceof SyntaxError ? 'Die Datei ist kein gültiges GeoJSON.' : f.message || 'Laden nicht möglich.'); }
 };
 
+// ---------- Messen (WGS84-Ellipsoid, waagerecht) ----------
+const RAD = Math.PI / 180, E2 = 0.00669437999014;
+function radien(lat) {
+  const w = 1 - E2 * Math.sin(lat * RAD) ** 2;
+  return [R * (1 - E2) / (w * Math.sqrt(w)) * RAD, R / Math.sqrt(w) * Math.cos(lat * RAD) * RAD];  // Meter je Grad Breite, Länge
+}
+function abstandM(a, b) {
+  const [mb, ml] = radien((a[1] + b[1]) / 2);
+  return Math.hypot((b[1] - a[1]) * mb, (b[0] - a[0]) * ml);
+}
+function laengeM(p, zu) {
+  let s = 0;
+  for (let i = 1; i < p.length; i++) s += abstandM(p[i - 1], p[i]);
+  return zu && p.length > 2 ? s + abstandM(p[p.length - 1], p[0]) : s;
+}
+function flaecheM2(p) {                             // flächentreue Abbildung um den ersten Punkt
+  if (p.length < 3) return 0;
+  const q = p.map(c => [(c[0] - p[0][0]) * radien(c[1])[1], (c[1] - p[0][1]) * radien((c[1] + p[0][1]) / 2)[0]]);
+  let s = 0;
+  q.forEach((a, i) => { const b = q[(i + 1) % q.length]; s += a[0] * b[1] - b[0] * a[1]; });
+  return Math.abs(s) / 2;
+}
+function kreuztSich(p) {
+  const n = p.length, lage = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+  if (n < 4) return false;
+  for (let i = 0; i < n - 2; i++) for (let j = i + 2; j < n; j++) {
+    if (i === 0 && j === n - 1) continue;
+    const a = p[i], b = p[i + 1], c = p[j], d = p[(j + 1) % n];
+    if (lage(a, b, c) * lage(a, b, d) < 0 && lage(c, d, a) * lage(c, d, b) < 0) return true;
+  }
+  return false;
+}
+const inM = m => m < 9999.5 ? zahl(m, m < 100 ? 1 : 0) + ' m' : zahl(m / 1000, 2) + ' km';
+const inHa = q => (q / 10000).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: q < 10000 ? 3 : 2 }) + ' ha';
+const kurzwert = z => z.art === 'flaeche' ? inHa(flaecheM2(z.punkte)) : inM(laengeM(z.punkte));
+// Mittlere GPS-Genauigkeit der gelaufenen Punkte, sonst null
+function gpsMittel(z) {
+  const g = z.punkte.map(c => c[2]).filter(v => v != null);
+  return g.length ? { mittel: g.reduce((a, b) => a + b, 0) / g.length, anzahl: g.length } : null;
+}
+function genauText(z) {
+  const g = gpsMittel(z);
+  if (!g) return 'Auf der Karte gezeichnet. Die Genauigkeit hängt davon ab, wie weit du beim Antippen hineingezoomt hast.';
+  const alle = g.anzahl === z.punkte.length ? 'Alle Punkte' : `${g.anzahl} von ${z.punkte.length} Punkten`;
+  const t = `${alle} per GPS, laut iPhone im Mittel auf ± ${zahl(g.mittel, 0)} m genau.`;
+  return z.art === 'flaeche' ? `${t} Lägen alle Punkte gleich weit zu weit außen oder innen, wären es rund ± ${inHa(laengeM(z.punkte, true) * g.mittel)}. Meist ist der Fehler kleiner.` : `${t} Schwankungen des GPS machen eine gelaufene Strecke eher zu lang.`;
+}
+
+// ---------- Zeichnungen ----------
+const ZFARBEN = { Rot: '#e0142d', Blau: '#1565ff', Orange: '#ff8a00', Violett: '#9b30d9', Türkis: '#00a896' };
+const GPS_GRENZE = 25;                              // Meter, ungenauere Messungen werden beim Ablaufen verworfen
+const artName = a => a === 'flaeche' ? 'Fläche' : 'Strecke';
+let zeichnungen = [], entwurf = null, punktWahl = -1, ziehe = -1, laeuft = false, gpsFuerZeichnung = false, wachbleiben = null;
+
+const merkeEntwurf = () => (entwurf ? db('ablage', 'put', entwurf, 'entwurf') : db('ablage', 'delete', 'entwurf')).catch(() => {});
+const merkeZeichnungen = neu => db('ablage', 'put', neu, 'zeichnungen');
+
+function beginne(art, vorlage) {
+  blattZu();
+  entwurf = vorlage ? { ...vorlage, punkte: vorlage.punkte.map(c => [...c]) } : { art, punkte: [] };
+  punktWahl = entwurf.punkte.length - 1;
+  ebenen.zeichnungen = true;
+  zeigeLeiste();
+}
+function beende() {
+  halteAn();
+  entwurf = null; punktWahl = ziehe = -1;
+  if (gpsFuerZeichnung) standortAus();
+  gpsFuerZeichnung = false;
+  merkeEntwurf();
+  zeigeLeiste();
+}
+function setzePunkt(c) {
+  if (!entwurf) return;
+  entwurf.punkte.splice(++punktWahl, 0, c);
+  merkeEntwurf();
+  zeigeLeiste();
+}
+// Liegen Punkte auf dem Bildschirm zu dicht, sind nur einzelne sichtbar und greifbar. Hineinzoomen zeigt alle.
+function griffe() {
+  let l = null;
+  return entwurf.punkte.map((c, i) => {
+    const [x, y] = aufSchirm(merc(c[0], c[1])), frei = !l || Math.hypot(x - l[0], y - l[1]) > 26 || i === punktWahl;
+    if (frei) l = [x, y];
+    return frei ? [x, y] : null;
+  });
+}
+function naherPunkt(px, py) {
+  let best = -1, weite = 24;
+  griffe().forEach((g, i) => { const d = g ? Math.hypot(px - g[0], py - g[1]) : Infinity; if (d < weite) { weite = d; best = i; } });
+  return best;
+}
+function zeigeLeiste() {
+  const an = !!entwurf;
+  $('zeichner').hidden = !an;
+  document.querySelector('nav').hidden = an;
+  if (an) {
+    const p = entwurf.punkte, n = p.length, fl = entwurf.art === 'flaeche';
+    $('z-wert').textContent = fl ? (n > 2 ? `${inHa(flaecheM2(p))}, Umfang ${inM(laengeM(p, true))}` : 'Fläche: noch keine 3 Punkte') : (n > 1 ? inM(laengeM(p)) : 'Strecke: noch keine 2 Punkte');
+    const gps = ort ? `GPS auf ± ${zahl(ort.genau, 0)} m genau` : 'GPS wird gesucht';
+    let t;
+    if (laeuft) t = !ort || ort.genau > GPS_GRENZE ? ort ? `${gps}. Zu ungenau, es wird gewartet.` : `${gps}.` : `${gps}. ${n} Punkte. Bildschirm bitte anlassen.`;
+    else if (fl && kreuztSich(p)) t = 'Achtung: Die Linien kreuzen sich, die Fläche stimmt so nicht.';
+    else if (!n) t = 'Auf die Karte tippen, um Punkte zu setzen, oder „Ablaufen“.';
+    else if (punktWahl < n - 1) t = `Punkt ${punktWahl + 1} von ${n} gewählt. Der nächste Punkt kommt dahinter.`;
+    else t = `${n} ${n === 1 ? 'Punkt' : 'Punkte'}. Punkte lassen sich mit dem Finger verschieben.`;
+    $('z-text').textContent = t;
+    $('z-lauf').textContent = laeuft ? 'Anhalten' : 'Ablaufen';
+    $('z-lauf').setAttribute('aria-pressed', laeuft);
+    $('z-gps').disabled = laeuft;
+    $('z-weg').disabled = laeuft || punktWahl < 0;
+    $('z-ab').textContent = 'Abbrechen';
+  }
+  zeichne();
+}
+async function haltWach() {
+  if (!laeuft || document.visibilityState !== 'visible') return;
+  try { const w = await navigator.wakeLock?.request('screen'); if (laeuft) wachbleiben = w; else w?.release(); } catch {}
+}
+document.addEventListener('visibilitychange', () => {
+  if (!laeuft) return;
+  if (document.visibilityState === 'visible') { haltWach(); melde('Die App war im Hintergrund. In dieser Zeit wurde nichts aufgezeichnet.'); }
+});
+function halteAn() {
+  laeuft = false;
+  wachbleiben?.release().catch(() => {});
+  wachbleiben = null;
+}
+function gpsAn() {
+  if (wache != null) return true;
+  standortAn();
+  gpsFuerZeichnung = wache != null;
+  return wache != null;
+}
+function gelaufen() {                               // bei jeder neuen GPS-Messung
+  if (!entwurf) return;
+  if (laeuft && ort.genau <= GPS_GRENZE) {
+    const l = entwurf.punkte[entwurf.punkte.length - 1], c = [ort.lon, ort.lat, ort.genau];
+    if (!l || abstandM(l, c) >= Math.max(4, Math.min(10, ort.genau / 2))) { punktWahl = entwurf.punkte.length - 1; return setzePunkt(c); }
+  }
+  zeigeLeiste();
+}
+$('z-lauf').onclick = () => {
+  if (laeuft) { halteAn(); return zeigeLeiste(); }
+  if (!gpsAn()) return;
+  laeuft = folgen = true;
+  punktWahl = entwurf.punkte.length - 1;
+  haltWach();
+  zeigeLeiste();
+};
+$('z-gps').onclick = () => {
+  if (!ort) { if (gpsAn()) melde('Standort wird gesucht. Tippe gleich noch einmal auf „GPS-Punkt“.'); return; }
+  setzePunkt([ort.lon, ort.lat, ort.genau]);
+  melde(`Punkt gesetzt, laut iPhone auf ± ${zahl(ort.genau, 0)} m genau.`);
+};
+$('z-weg').onclick = () => {
+  entwurf.punkte.splice(punktWahl, 1);
+  punktWahl = Math.min(Math.max(punktWahl - 1, 0), entwurf.punkte.length - 1);
+  merkeEntwurf();
+  zeigeLeiste();
+};
+$('z-ab').onclick = () => {
+  if (entwurf.punkte.length && $('z-ab').textContent === 'Abbrechen') { $('z-ab').textContent = 'Verwerfen?'; return; }
+  beende();
+};
+$('z-fertig').onclick = () => {
+  const fl = entwurf.art === 'flaeche', noetig = fl ? 3 : 2;
+  if (entwurf.punkte.length < noetig) return melde(`${fl ? 'Eine Fläche' : 'Eine Strecke'} braucht mindestens ${noetig} Punkte.`);
+  halteAn();
+  zeigeLeiste();
+  angaben(entwurf, async neu => {
+    await speichereZeichnung(neu);
+    beende();
+  });
+};
+async function speichereZeichnung(z) {
+  const fertig = { ...z, id: z.id || Date.now() + '-' + Math.random().toString(36).slice(2, 7), zeit: z.zeit || Date.now(), geaendert: Date.now() };
+  const neu = zeichnungen.some(a => a.id === fertig.id) ? zeichnungen.map(a => a.id === fertig.id ? fertig : a) : [...zeichnungen, fertig];
+  await merkeZeichnungen(neu);
+  zeichnungen = neu;
+  navigator.storage?.persist?.();
+  return fertig;
+}
+const eingabe = (t, e) => { const l = bau('label', null, 'feld'); l.append(bau('span', t), e); return l; };
+function angaben(z, sichern) {
+  const titel = bau('input'), farbe = bau('select'), text = bau('textarea');
+  let nr = 1;
+  while (zeichnungen.some(a => a.name === `${artName(z.art)} ${nr}`)) nr++;
+  titel.value = z.name || `${artName(z.art)} ${nr}`;
+  titel.maxLength = 60;
+  for (const f in ZFARBEN) farbe.append(bau('option', f));
+  farbe.value = z.farbe || (z.art === 'flaeche' ? 'Rot' : 'Blau');
+  text.value = z.notiz || '';
+  text.placeholder = 'Was ist hier zu tun?';
+  blatt(`${artName(z.art)}: ${kurzwert(z)}`, eingabe('Name', titel), eingabe('Farbe', farbe), eingabe('Notiz', text),
+    bau('p', 'Bitte keine Namen oder andere Personendaten eintragen.', 'leise'),
+    reihe(knopf('Speichern', async () => {
+      const neu = { ...z, name: titel.value.trim() || `${artName(z.art)} ${nr}`, farbe: farbe.value, notiz: text.value.trim() };
+      try { await sichern(neu); } catch { return melde('Speichern nicht möglich. Die Zeichnung ist noch nicht gesichert.'); }
+      zeigeZeichnung(zeichnungen.find(a => a.id === neu.id) || zeichnungen[zeichnungen.length - 1]);
+      melde('Zeichnung gespeichert.');
+    }, 'haupt')));
+}
+function waldorteVon(z) {
+  const l = new Set();
+  for (const c of z.punkte) { const f = flaecheBei(merc(c[0], c[1])); if (f) l.add(name(f)); }
+  if (z.art === 'flaeche') for (const f of flaechen) if (zeichnungTrifft(z, f.mitte)) l.add(name(f));
+  return [...l];
+}
+const alsFlaeche = z => { const r = z.punkte.map(c => merc(c[0], c[1])), xs = r.map(c => c[0]), ys = r.map(c => c[1]); return { polys: [[r]], box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] }; };
+const zeichnungTrifft = (z, p) => z.art === 'flaeche' && inFlaeche(alsFlaeche(z), p);
+function zeigeZeichnung(z) {
+  gewaehlt = z;
+  notizOrt = null;
+  const k = bau('div', null, 'kennzahlen'), werte = z.art === 'flaeche' ? [[kurzwert(z), 'Fläche'], [inM(laengeM(z.punkte, true)), 'Umfang']] : [[kurzwert(z), 'Länge']];
+  for (const [w, t] of [...werte, [z.punkte.length, 'Punkte']]) { const d = bau('div'); d.append(bau('b', w), bau('span', t)); k.append(d); }
+  const wo = waldorteVon(z), teile = [k];
+  if (z.art === 'flaeche' && kreuztSich(z.punkte)) teile.push(bau('p', 'Achtung: Die Linien kreuzen sich, die Fläche stimmt so nicht.', 'warnung'));
+  if (z.notiz) { const p = bau('p', z.notiz); p.style.whiteSpace = 'pre-wrap'; teile.push(p); }
+  if (wo.length) teile.push(bau('p', `Waldort ${wo.slice(0, 8).join(', ')}${wo.length > 8 ? ' und weitere' : ''}`));
+  teile.push(bau('p', genauText(z) + ' Gemessen wird waagerecht, ohne Hangneigung.', 'leise'), bau('p', `${artName(z.art)}, gezeichnet ${zeit(z.zeit)}${z.geaendert - z.zeit > 60000 ? ', geändert ' + zeit(z.geaendert) : ''}`, 'leise'));
+  let sicher = false;
+  const w = knopf('Löschen', async () => {
+    if (!sicher) { sicher = true; w.textContent = 'Wirklich löschen?'; return; }
+    const neu = zeichnungen.filter(a => a.id !== z.id);
+    try { await merkeZeichnungen(neu); } catch { return melde('Löschen nicht möglich.'); }
+    zeichnungen = neu;
+    blattZu();
+  }, 'weg');
+  teile.push(reihe(knopf('Name, Farbe, Notiz', () => angaben(z, speichereZeichnung), 'haupt'), knopf('Form ändern', () => { folgen = false; beginne(z.art, z); zeigeBox(alsFlaeche(z).box.map((v, i) => v + (i < 2 ? -20 : 20)), 1.4); }), w));
+  blatt(z.name, ...teile);
+  zeichne();
+}
+function zeigeZeichnungen() {
+  gewaehlt = null;
+  const l = [...zeichnungen].sort((a, b) => b.geaendert - a.geaendert);
+  const teile = [bau('p', 'Punkte auf die Karte tippen oder die Linie mit dem iPhone ablaufen.'),
+    reihe(knopf('Strecke zeichnen', () => beginne('linie'), 'haupt'), knopf('Fläche zeichnen', () => beginne('flaeche'), 'haupt'))];
+  if (l.length) teile.push(bau('h2', `Gespeichert (${l.length})`));
+  for (const z of l) {
+    const d = bau('div', null, 'bestand'), kopf = bau('b'), i = bau('i');
+    i.style.background = ZFARBEN[z.farbe];
+    kopf.append(i, `${z.name}: ${kurzwert(z)}`);
+    d.append(kopf);
+    if (z.notiz) d.append(bau('span', z.notiz));
+    d.append(reihe(knopf('Auf Karte zeigen', () => { folgen = false; ebenen.zeichnungen = true; zeigeZeichnung(z); const b = alsFlaeche(z).box, h = Math.max(b[3] - b[1], 60); zeigeBox([b[0] - 20, b[1] - h * 1.8, b[2] + 20, b[3] + 20], 1.3); })));
+    teile.push(d);
+  }
+  if (l.length || notizen.length) teile.push(bau('h2', 'Auf den PC bringen'), bau('p', 'Alle Zeichnungen und Notizen in einer Datei für Google Earth Pro.', 'leise'), reihe(knopf('Als KML sichern', sichereKml)));
+  blatt('Zeichnen und messen', ...teile);
+  zeichne();
+}
+function kml() {
+  const x = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]).replace(/[^\t\n\r -\uFFFD]/gu, '');
+  const farbe = (h, a) => a + h.slice(5, 7) + h.slice(3, 5) + h.slice(1, 3), ko = p => p.map(c => `${c[0].toFixed(7)},${c[1].toFixed(7)}`).join(' ');
+  const stile = Object.entries(ZFARBEN).map(([n, h], i) => `<Style id="f${i}"><LineStyle><color>${farbe(h, 'ff')}</color><width>4</width></LineStyle><PolyStyle><color>${farbe(h, '40')}</color></PolyStyle></Style>`).join('\n');
+  const marken = zeichnungen.map(z => {
+    const fl = z.art === 'flaeche', text = [fl ? `Fläche ${kurzwert(z)}, Umfang ${inM(laengeM(z.punkte, true))}` : `Länge ${kurzwert(z)}`, z.notiz, genauText(z), `Stand ${zeit(z.geaendert)}`].filter(Boolean).join('\n');
+    const form = fl ? `<Polygon><tessellate>1</tessellate><outerBoundaryIs><LinearRing><coordinates>${ko([...z.punkte, z.punkte[0]])}</coordinates></LinearRing></outerBoundaryIs></Polygon>` : `<LineString><tessellate>1</tessellate><coordinates>${ko(z.punkte)}</coordinates></LineString>`;
+    return `<Placemark><name>${x(z.name)}</name><description>${x(text)}</description><styleUrl>#f${Math.max(0, Object.keys(ZFARBEN).indexOf(z.farbe))}</styleUrl>${form}</Placemark>`;
+  });
+  const punkte = notizen.map(n => `<Placemark><name>${x(n.art + (n.waldort ? ' ' + n.waldort : ''))}</name><description>${x(n.text + '\n' + zeit(n.zeit))}</description><Point><coordinates>${ko([[n.lon, n.lat]])}</coordinates></Point></Placemark>`);
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>FE mobil</name>\n${stile}\n<Folder><name>Zeichnungen</name>\n${marken.join('\n')}\n</Folder>\n<Folder><name>Notizen</name>\n${punkte.join('\n')}\n</Folder>\n</Document></kml>\n`;
+}
+const sichereKml = () => gib(new File([kml()], `FE-Zeichnungen_${tag()}.kml`, { type: 'application/vnd.google-earth.kml+xml' }));
+function maleZeichnung(z, aktiv) {
+  const p = z.punkte.map(c => aufSchirm(merc(c[0], c[1]))), farbe = ZFARBEN[z.farbe] || ZFARBEN[z.art === 'flaeche' ? 'Rot' : 'Blau'], fl = z.art === 'flaeche';
+  if (!p.length) return;
+  stift.lineJoin = stift.lineCap = 'round';
+  stift.beginPath();
+  p.forEach(([x, y], i) => i ? stift.lineTo(x, y) : stift.moveTo(x, y));
+  if (fl && p.length > 2) { stift.closePath(); stift.globalAlpha = 0.22; stift.fillStyle = farbe; stift.fill(); stift.globalAlpha = 1; }
+  stift.lineWidth = z === gewaehlt ? 9 : 6; stift.strokeStyle = '#fff'; stift.stroke();
+  stift.lineWidth = z === gewaehlt ? 5 : 3; stift.strokeStyle = farbe; stift.stroke();
+  stift.lineCap = 'butt';
+  if (aktiv) griffe().forEach((g, i) => {
+    if (!g) return;
+    const [x, y] = g;
+    stift.beginPath(); stift.arc(x, y, i === punktWahl ? 9 : 6, 0, 7);
+    stift.fillStyle = i === punktWahl ? farbe : '#fff'; stift.fill();
+    stift.lineWidth = 2.5; stift.strokeStyle = i === punktWahl ? '#fff' : farbe; stift.stroke();
+  });
+  else {
+    const xs = p.map(c => c[0]), ys = p.map(c => c[1]);
+    if (Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) < 40) return;
+    const f = fl && alsFlaeche(z), [x, y] = fl ? aufSchirm(textpunkt(f)) : p[Math.floor(p.length / 2)];
+    schrift(z.name, x, y - 9, 14); schrift(kurzwert(z), x, y + 9, 14);
+  }
+}
+function linieNah(z, px, py) {
+  const p = z.punkte.map(c => aufSchirm(merc(c[0], c[1])));
+  if (z.art === 'flaeche') p.push(p[0]);
+  for (let i = 1; i < p.length; i++) {
+    const [ax, ay] = p[i - 1], dx = p[i][0] - ax, dy = p[i][1] - ay, l = dx * dx + dy * dy, t = l ? Math.min(1, Math.max(0, ((px - ax) * dx + (py - ay) * dy) / l)) : 0;
+    if (Math.hypot(px - ax - t * dx, py - ay - t * dy) < 16) return true;
+  }
+  return false;
+}
+
 // ---------- Standort ----------
 function standortAus(text) {
   if (wache != null) navigator.geolocation.clearWatch(wache);
   wache = null; ort = null; folgen = false;
+  if (laeuft) halteAn();
+  if (entwurf) zeigeLeiste();
   $('b-ort').setAttribute('aria-pressed', 'false');
   if (text) melde(text);
   zeichne();
@@ -443,6 +820,9 @@ $('b-ort').onclick = () => {
     if (!folgen && ort) { folgen = true; sicht.x = ort.m[0]; sicht.y = ort.m[1]; zeichne(); ladeLuftbild(); return; }
     return standortAus();
   }
+  standortAn();
+};
+function standortAn() {
   if (!navigator.geolocation) return melde('Dieses Gerät stellt keinen Standort bereit.');
   folgen = true;
   $('b-ort').setAttribute('aria-pressed', 'true');
@@ -453,12 +833,13 @@ $('b-ort').onclick = () => {
     ort = { lat, lon, genau, m: merc(lon, lat) };
     if (folgen) { sicht.x = ort.m[0]; sicht.y = ort.m[1]; if (erster) sicht.z = Math.min(sicht.z, 3); ladeLuftbild(); }
     if (erster) { const f = flaecheBei(ort.m); melde(`${f ? 'Du stehst in Waldort ' + name(f) : 'Du bist außerhalb der Waldorte'}, Genauigkeit etwa ${zahl(genau, 0)} m.`); erster = false; }
+    gelaufen();
     zeichne();
   }, f => {
     if (f.code === 1) standortAus('Standort nicht erlaubt. Freigabe in den iPhone-Einstellungen unter Datenschutz, Ortungsdienste.');
     else melde('Standort gerade nicht verfügbar.');
-  }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
-};
+  }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+}
 
 // ---------- Knöpfe ----------
 $('b-ebenen').onclick = zeigeEbenen;
@@ -467,13 +848,14 @@ $('b-minus').onclick = () => zoom(1.6);
 $('b-alles').onclick = () => { folgen = false; zeigeAlles(); };
 $('b-notiz').onclick = () => neueNotiz(ort ? ort.m : [sicht.x, sicht.y]);
 $('b-liste').onclick = zeigeListe;
+$('b-zeichnen').onclick = zeigeZeichnungen;
 $('b-daten').onclick = zeigeDaten;
 $('blattzu').onclick = blattZu;
 $('suche').onsubmit = e => {
   e.preventDefault();
   const s = $('suchtext').value.toLowerCase().replace(/\s/g, '');
   if (!s) return;
-  const f = flaechen.find(f => name(f).toLowerCase() === s) || flaechen.find(f => String(f.p.abteilung).toLowerCase() === s);
+  const f = flaechen.find(f => name(f).toLowerCase() === s) || flaechen.find(f => name(f).toLowerCase().replace(/\?$/, '') === s) || flaechen.find(f => String(f.p.abteilung).toLowerCase() === s);
   if (!f) return melde(`Waldort „${$('suchtext').value}“ nicht gefunden.`);
   $('suchtext').blur();
   folgen = false;
@@ -488,7 +870,7 @@ const groesse = new ResizeObserver(() => {
   breite = r.width; hoehe = r.height;
   karte.width = Math.round(breite * dpr);
   karte.height = Math.round(hoehe * dpr);
-  if (revier) { erst ? zeigeAlles() : (male(), ladeLuftbild()); }
+  if (revier) { erst ? zeigeStart() : (male(), ladeLuftbild()); }
 });
 (async () => {
   let r;
@@ -496,9 +878,12 @@ const groesse = new ResizeObserver(() => {
     r = await db('ablage', 'get', 'revier');
     notizen = await db('notizen', 'getAll');
     Object.assign(ebenen, await db('ablage', 'get', 'ebenen'));
+    zeichnungen = await db('ablage', 'get', 'zeichnungen') || [];
+    entwurf = await db('ablage', 'get', 'entwurf') || null;
   } catch { melde('Der Gerätespeicher ist nicht verfügbar. Eingaben gehen beim Schließen verloren.'); }
   setzeRevier(r || beispielrevier(...START));
-  if (breite) zeigeAlles();
+  if (entwurf) { punktWahl = entwurf.punkte.length - 1; zeigeLeiste(); melde('Deine angefangene Zeichnung ist noch da.'); }
+  if (breite) zeigeStart();
 })();
 groesse.observe(karte);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

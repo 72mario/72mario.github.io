@@ -39,8 +39,20 @@
   <button id="b-ort" type="button">Mein Standort</button>
   <button id="b-notiz" type="button">Neue Notiz</button>
   <button id="b-liste" type="button">Notizen</button>
+  <button id="b-zeichnen" type="button">Zeichnen</button>
   <button id="b-daten" type="button">Daten</button>
 </nav>
+<div id="zeichner" hidden>
+  <b id="z-wert" aria-live="off"></b>
+  <p id="z-text"></p>
+  <div id="z-knoepfe">
+    <button id="z-lauf" type="button">Ablaufen</button>
+    <button id="z-gps" type="button">GPS-Punkt</button>
+    <button id="z-weg" type="button">Punkt löschen</button>
+    <button id="z-ab" type="button">Abbrechen</button>
+    <button id="z-fertig" type="button">Fertig</button>
+  </div>
+</div>
 <section id="blatt" hidden aria-live="polite">
   <div id="blattkopf"><h1 id="blatttitel"></h1><button id="blattzu" type="button">Schließen</button></div>
   <div id="blattinhalt"></div>
