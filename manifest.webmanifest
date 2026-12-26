@@ -1,0 +1,10 @@
+{
+  "name": "FE mobil",
+  "short_name": "FE mobil",
+  "lang": "de",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#17402f",
+  "theme_color": "#17402f"
+}
