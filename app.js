@@ -2,7 +2,7 @@
 {
 const $ = id => document.getElementById(id);
 const START = [49.9, 7.5];
-const FASSUNG = '3 (26.12.2026)';
+const FASSUNG = '4 (28.12.2026)';
 const FARBEN = {
   Buche: '#c99a5b', Eiche: '#e3c93f', Fichte: '#5b7fb5', Douglasie: '#a27bb8', Kiefer: '#d98a7a', Lärche: '#e58fb0', Tanne: '#3f9c9c',
   Etablierung: '#d9ecc4', Qualifizierung: '#a5d07f', Dimensionierung: '#5fa84f', Reife: '#2c7a3f', Generationenwechsel: '#b98a4a', Zerfallsphase: '#8d6e52', 'Übriges Laubholz': '#8fbf6a', 'Übriges Nadelholz': '#6f8f8a', Blöße: '#f1efe6'
@@ -162,22 +162,143 @@ function zeigeAlles() {
   zeigeBox(flaechen.reduce((a, f) => [Math.min(a[0], f.box[0]), Math.min(a[1], f.box[1]), Math.max(a[2], f.box[2]), Math.max(a[3], f.box[3])], [Infinity, Infinity, -Infinity, -Infinity]));
 }
 
-// ---------- Luftbild (amtliches DOP20, braucht Netz) ----------
+// ---------- Luftbild auf dem Gerät ----------
+// Festes Kachelnetz in Web-Mercator. Stufe 0 fein (nur Wald mit Rand), 1 und 2 grob (ganzes Revier).
+const DIENST = 'https://geo4.service24.rlp.de/wms/rp_dop20.fcgi?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=rp_dop20&STYLES=&CRS=EPSG:3857&FORMAT=image/jpeg';
+const PIXEL = 1024, STUFEN = [0.6, 2.4, 9.6], RAND = 150, KACHELN_IM_RAM = 36;
+const kante = s => STUFEN[s] * PIXEL;
+const kachelbox = k => { const [s, x, y] = k.split('/').map(Number), w = kante(s); return [x * w, y * w, (x + 1) * w, (y + 1) * w]; };
+let vorhanden = new Set(), bilder = new Map(), ladung = null;
+const luftDb = new Promise((ok, nein) => {
+  const r = indexedDB.open('fe-mobil-luftbild', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('kacheln');
+  r.onsuccess = () => ok(r.result);
+  r.onerror = () => nein(r.error);
+});
+luftDb.catch(() => {});
+async function luft(art, ...werte) {
+  const d = await luftDb;
+  return new Promise((ok, nein) => {
+    const t = d.transaction('kacheln', art.startsWith('get') ? 'readonly' : 'readwrite'), r = t.objectStore('kacheln')[art](...werte);
+    t.oncomplete = () => ok(r.result);
+    t.onerror = t.onabort = () => nein(t.error || new Error('Speicher'));
+  });
+}
+function kachelnIn(s, b) {
+  const w = kante(s), l = [];
+  for (let x = Math.floor(b[0] / w); x * w < b[2]; x++) for (let y = Math.floor(b[1] / w); y * w < b[3]; y++) l.push(`${s}/${x}/${y}`);
+  return l;
+}
+function beruehrt(f, b) {                           // Fläche und Rechteck überschneiden sich
+  if (f.box[0] > b[2] || f.box[2] < b[0] || f.box[1] > b[3] || f.box[3] < b[1]) return false;
+  if ([[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]].some(e => inFlaeche(f, e))) return true;
+  return f.polys.some(p => p.some(r => r.some((c, i) => {   // Kante gegen Rechteck kappen
+    const q = r[(i + 1) % r.length], d = [q[0] - c[0], q[1] - c[1]];
+    let t0 = 0, t1 = 1;
+    for (const a of [0, 1]) {
+      if (!d[a]) { if (c[a] < b[a] || c[a] > b[a + 2]) return false; continue; }
+      const u = (b[a] - c[a]) / d[a], v = (b[a + 2] - c[a]) / d[a];
+      t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v));
+    }
+    return t0 <= t1;
+  })));
+}
+const mitRand = (b, r) => [b[0] - r, b[1] - r, b[2] + r, b[3] + r];
+function benoetigt() {
+  const l = new Set(), ganz = flaechen.reduce((a, f) => [Math.min(a[0], f.box[0]), Math.min(a[1], f.box[1]), Math.max(a[2], f.box[2]), Math.max(a[3], f.box[3])], [Infinity, Infinity, -Infinity, -Infinity]);
+  for (const s of [2, 1]) kachelnIn(s, mitRand(ganz, 500)).forEach(k => l.add(k));
+  for (const f of flaechen) for (const k of kachelnIn(0, mitRand(f.box, RAND))) if (!l.has(k) && beruehrt(f, mitRand(kachelbox(k), RAND))) l.add(k);
+  return [...l];
+}
+async function holeKachel(k) {
+  for (let v = 1; ; v++) {
+    const halt = new AbortController(), uhr = setTimeout(() => halt.abort(), 45000);
+    try {
+      const a = await fetch(`${DIENST}&BBOX=${kachelbox(k).map(c => c.toFixed(2)).join(',')}&WIDTH=${PIXEL}&HEIGHT=${PIXEL}`, { signal: halt.signal, credentials: 'omit' });
+      if (!a.ok || !(a.headers.get('content-type') || '').startsWith('image/')) throw new Error('Kartendienst');
+      return await a.arrayBuffer();
+    } catch (e) {
+      if (v === 3 || ladung?.halt) throw e;
+      await new Promise(ok => setTimeout(ok, v * 1500));
+    } finally { clearTimeout(uhr); }
+  }
+}
+async function ladeOffline(fortschritt) {
+  if (ladung) return;
+  const soll = benoetigt(), offen = soll.filter(k => !vorhanden.has(k)), stand = ladung = { halt: false, fertig: soll.length - offen.length, soll: soll.length };
+  let fehler = null, wach = null;
+  try { wach = await navigator.wakeLock?.request('screen'); } catch {}
+  await navigator.storage?.persist?.().catch(() => {});
+  const arbeite = async () => {
+    while (offen.length && !stand.halt && !fehler) {
+      const k = offen.shift();
+      try {
+        const inhalt = await holeKachel(k);
+        if (stand.halt) return;
+        try { await luft('put', inhalt, k); } catch (e) { fehler = e?.name === 'QuotaExceededError' ? 'Der Speicher auf dem Handy reicht nicht aus.' : 'Das Luftbild ließ sich nicht speichern.'; return; }
+        vorhanden.add(k);
+        stand.fertig++;
+        fortschritt();
+      } catch { if (!stand.halt) fehler = 'Verbindung unterbrochen. Später noch einmal auf „Weiter laden“ tippen, das Geladene bleibt erhalten.'; }
+    }
+  };
+  await Promise.all([1, 2, 3, 4].map(arbeite));
+  wach?.release().catch(() => {});
+  ladung = null;
+  fortschritt();
+  if (fehler) melde(fehler);
+  else if (!stand.halt) { ebenen.luftbild = true; merkeEbenen(); melde('Fertig. Karte und Luftbild funktionieren jetzt ohne Netz.'); }
+  ladeLuftbild();
+  zeichne();
+}
+function kachelbild(k) {
+  let b = bilder.get(k);
+  if (b) { bilder.delete(k); bilder.set(k, b); return b.fertig ? b.i : null; }
+  b = { i: new Image(), fertig: false };
+  bilder.set(k, b);
+  while (bilder.size > KACHELN_IM_RAM) bilder.delete(bilder.keys().next().value);
+  const weg = () => { if (bilder.get(k) === b) bilder.delete(k); };
+  luft('get', k).then(inhalt => {
+    if (!inhalt) { vorhanden.delete(k); return weg(); }
+    const url = URL.createObjectURL(new Blob([inhalt], { type: 'image/jpeg' }));
+    b.i.onload = () => { URL.revokeObjectURL(url); b.fertig = true; zeichne(); };
+    b.i.onerror = () => { URL.revokeObjectURL(url); weg(); };
+    b.i.src = url;
+  }).catch(weg);
+  return null;
+}
+const stufeJetzt = () => sicht.z < 1.6 ? 0 : sicht.z < 6.4 ? 1 : 2;
+const ausschnitt = () => { const [x0, y1] = vomSchirm(0, 0), [x1, y0] = vomSchirm(breite, hoehe); return [x0, y0, x1, y1]; };
+const offlineDa = () => { const l = kachelnIn(stufeJetzt(), ausschnitt()); return l.length < 60 && l.every(k => vorhanden.has(k)); };
+function maleKacheln() {
+  for (let s = 2; s >= stufeJetzt(); s--) {
+    const l = kachelnIn(s, ausschnitt());
+    if (l.length > 60) continue;
+    for (const k of l) {
+      const i = vorhanden.has(k) && kachelbild(k);
+      if (!i) continue;
+      const b = kachelbox(k), [x0, y0] = aufSchirm([b[0], b[3]]), [x1, y1] = aufSchirm([b[2], b[1]]);
+      stift.drawImage(i, x0, y0, x1 - x0 + 0.5, y1 - y0 + 0.5);
+    }
+  }
+}
+
+// ---------- Luftbild live (amtliches DOP20, wo nichts gespeichert ist) ----------
 let bild = null, bildUhr, bildNr = 0;
 function ladeLuftbild() {
   clearTimeout(bildUhr);
   if (!ebenen.luftbild) return;
+  if (offlineDa()) { bildNr++; bild = null; return; }
   bildUhr = setTimeout(() => {
     const nr = ++bildNr, [x0, y1] = vomSchirm(0, 0), [x1, y0] = vomSchirm(breite, hoehe), box = [x0, y0, x1, y1], f = Math.min(2, devicePixelRatio || 1);
-    const adresse = 'https://geo4.service24.rlp.de/wms/rp_dop20.fcgi?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=rp_dop20&STYLES=&CRS=EPSG:3857&FORMAT=image/jpeg'
-      + `&BBOX=${box.map(v => v.toFixed(2)).join(',')}&WIDTH=${Math.round(breite * f)}&HEIGHT=${Math.round(hoehe * f)}`;
+    const adresse = DIENST + `&BBOX=${box.map(v => v.toFixed(2)).join(',')}&WIDTH=${Math.round(breite * f)}&HEIGHT=${Math.round(hoehe * f)}`;
     const hole = versuch => {
       const i = new Image();
       i.onload = () => { if (nr === bildNr) { bild = { i, box }; zeichne(); } };
       i.onerror = () => {
         if (nr !== bildNr) return;
         if (versuch < 3) setTimeout(() => { if (nr === bildNr && ebenen.luftbild) hole(versuch + 1); }, versuch * 1200);
-        else melde('Luftbild nicht erreichbar. Die Karte funktioniert weiter ohne Luftbild.');
+        else if (!vorhanden.size) melde('Luftbild nicht erreichbar. Die Karte funktioniert weiter ohne Luftbild.');
       };
       i.src = adresse + (versuch > 1 ? '&VERSUCH=' + versuch : '');
     };
@@ -208,8 +329,9 @@ function male() {
   stift.setTransform(dpr, 0, 0, dpr, 0, 0);
   stift.fillStyle = '#eef1ec';
   stift.fillRect(0, 0, breite, hoehe);
-  const foto = ebenen.luftbild && bild;
-  if (foto) {
+  const foto = ebenen.luftbild && (bild || vorhanden.size);
+  if (foto) maleKacheln();
+  if (foto && bild) {
     const [a, b] = aufSchirm([bild.box[0], bild.box[3]]), [c, d] = aufSchirm([bild.box[2], bild.box[1]]);
     stift.drawImage(bild.i, a, b, c - a, d - b);
   }
@@ -442,8 +564,8 @@ function zeigeEbenen() {
   const l = bau('label', null, 'feld');
   l.append(bau('span', 'Einfärbung'), wahl);
   legen();
-  blatt('Ebenen', haken('flaechen', 'Waldeinteilung'), haken('namen', 'Waldortbezeichnung'), haken('notizen', 'Eigene Notizen'), haken('zeichnungen', 'Eigene Zeichnungen'), haken('luftbild', 'Luftbild DOP20, Juni 2025 (braucht Netz)'), haken('farbeLuft', 'Farben auch über dem Luftbild'),
-    bau('p', 'Beim Luftbild erfährt der Kartendienst des Landes, welchen Kartenausschnitt du ansiehst. Bestandesdaten und Notizen werden nicht übertragen.', 'leise'), l, legende);
+  blatt('Ebenen', haken('flaechen', 'Waldeinteilung'), haken('namen', 'Waldortbezeichnung'), haken('notizen', 'Eigene Notizen'), haken('zeichnungen', 'Eigene Zeichnungen'), haken('luftbild', 'Luftbild DOP20, Juni 2025'), haken('farbeLuft', 'Farben auch über dem Luftbild'),
+    bau('p', 'Ohne Netz ist das Luftbild nur zu sehen, wenn es vorher unter „Daten“ geladen wurde. Der Kartendienst des Landes erfährt, welcher Kartenausschnitt abgerufen wird. Bestandesdaten und Notizen werden nicht übertragen.', 'leise'), l, legende);
   zeichne();
 }
 function merkeEbenen() { zeichne(); db('ablage', 'put', ebenen, 'ebenen').catch(() => {}); }
@@ -472,10 +594,11 @@ function zeigeDaten() {
   gewaehlt = null;
   const ha = flaechen.reduce((s, f) => s + (+f.p.flaeche_ha || 0), 0);
   const teile = [bau('p', `${revier.name || 'Eigene Daten'}: ${flaechen.length} Waldorte, ${zahl(ha)} ha, Stand ${revier.stand || 'unbekannt'}.`),
-    bau('p', 'Eine geladene Datei bleibt auf diesem Gerät. Die App hat keinen Weg, sie ins Internet zu schicken.', 'leise'),
+    bau('p', 'Eine geladene Datei bleibt auf diesem Gerät. Die App schickt sie nicht ins Internet. Weitergegeben wird sie nur, wenn du unten darauf tippst.', 'leise'),
     bau('p', 'Echte Einrichtungsdaten erst laden, wenn das Forstamt schriftlich zugestimmt hat.'),
     bau('p', `Fassung der App: ${FASSUNG}`, 'leise'),
-    reihe(knopf('Revierdatei laden', () => $('datei').click(), 'haupt'))];
+    reihe(knopf('Revierdatei laden', () => $('datei').click(), 'haupt'), ...(revier.beispiel ? [] : [knopf('Revierdatei weitergeben', gibRevier)])),
+    ...(revier.beispiel ? [] : [offlineTeil()])];
   if (revier.beispiel) teile.push(bau('p', 'Zum Ausprobieren des Standorts kann der Musterwald um dich herum gelegt werden.', 'leise'), reihe(knopf('Musterwald hierher legen', () => ort ? legeBeispiel(ort.lat, ort.lon) : melde('Bitte zuerst „Mein Standort“ einschalten.'))));
   else {
     let sicher = false;
@@ -484,6 +607,36 @@ function zeigeDaten() {
   }
   blatt('Daten', ...teile);
   zeichne();
+}
+const gibRevier = () => gib(new File([JSON.stringify(revier)], `FE-Revier_${String(revier.name || 'Revier').replace(/[^\p{L}\d]+/gu, '-')}.json`, { type: 'application/json' }));
+function offlineTeil() {
+  const d = bau('div'), text = bau('p'), balken = bau('progress'), start = knopf('', () => {
+    if (ladung) { ladung.halt = true; start.disabled = true; return; }
+    ladeOffline(zeige); zeige();
+  }, 'haupt');
+  let sicher = false;
+  const leer = knopf('Luftbild löschen', async () => {
+    if (!sicher) { sicher = true; leer.textContent = 'Wirklich löschen?'; return; }
+    try { await luft('clear'); } catch { return melde('Löschen nicht möglich.'); }
+    vorhanden = new Set(); bilder = new Map(); sicher = false; leer.textContent = 'Luftbild löschen';
+    zeige(); zeichne(); ladeLuftbild();
+  }, 'weg');
+  const soll = benoetigt(), mb = Math.ceil(soll.length * 0.33 / 10) * 10;
+  function zeige() {
+    const da = soll.filter(k => vorhanden.has(k)).length, voll = da === soll.length;
+    balken.max = soll.length; balken.value = da; balken.hidden = voll || (!ladung && !da);
+    text.textContent = ladung ? `Wird geladen: ${da} von ${soll.length} Kacheln. Bitte die App offen lassen.`
+      : voll ? 'Karte und Luftbild sind auf diesem Handy gespeichert und funktionieren ohne Netz.'
+      : da ? `Unvollständig: ${da} von ${soll.length} Kacheln gespeichert.`
+      : `Die Waldeinteilung ist schon ohne Netz verfügbar, das Luftbild noch nicht. Der Download umfasst etwa ${mb} MB, am besten im WLAN.`;
+    start.textContent = ladung ? 'Anhalten' : da ? 'Weiter laden' : 'Luftbild offline laden';
+    start.hidden = voll && !ladung;
+    start.disabled = !!ladung?.halt;
+    leer.hidden = !!ladung || !vorhanden.size;
+  }
+  zeige();
+  d.append(bau('h2', 'Ohne Netz im Wald'), text, balken, reihe(start, leer));
+  return d;
 }
 async function legeBeispiel(lat, lon) {
   setzeRevier(beispielrevier(lat, lon));
@@ -550,7 +703,7 @@ function genauText(z) {
   const g = gpsMittel(z);
   if (!g) return 'Auf der Karte gezeichnet. Die Genauigkeit hängt davon ab, wie weit du beim Antippen hineingezoomt hast.';
   const alle = g.anzahl === z.punkte.length ? 'Alle Punkte' : `${g.anzahl} von ${z.punkte.length} Punkten`;
-  const t = `${alle} per GPS, laut iPhone im Mittel auf ± ${zahl(g.mittel, 0)} m genau.`;
+  const t = `${alle} per GPS, laut Handy im Mittel auf ± ${zahl(g.mittel, 0)} m genau.`;
   return z.art === 'flaeche' ? `${t} Lägen alle Punkte gleich weit zu weit außen oder innen, wären es rund ± ${inHa(laengeM(z.punkte, true) * g.mittel)}. Meist ist der Fehler kleiner.` : `${t} Schwankungen des GPS machen eine gelaufene Strecke eher zu lang.`;
 }
 
@@ -659,7 +812,7 @@ $('z-lauf').onclick = () => {
 $('z-gps').onclick = () => {
   if (!ort) { if (gpsAn()) melde('Standort wird gesucht. Tippe gleich noch einmal auf „GPS-Punkt“.'); return; }
   setzePunkt([ort.lon, ort.lat, ort.genau]);
-  melde(`Punkt gesetzt, laut iPhone auf ± ${zahl(ort.genau, 0)} m genau.`);
+  melde(`Punkt gesetzt, laut Handy auf ± ${zahl(ort.genau, 0)} m genau.`);
 };
 $('z-weg').onclick = () => {
   entwurf.punkte.splice(punktWahl, 1);
@@ -742,7 +895,7 @@ function zeigeZeichnung(z) {
 function zeigeZeichnungen() {
   gewaehlt = null;
   const l = [...zeichnungen].sort((a, b) => b.geaendert - a.geaendert);
-  const teile = [bau('p', 'Punkte auf die Karte tippen oder die Linie mit dem iPhone ablaufen.'),
+  const teile = [bau('p', 'Punkte auf die Karte tippen oder die Linie mit dem Handy ablaufen.'),
     reihe(knopf('Strecke zeichnen', () => beginne('linie'), 'haupt'), knopf('Fläche zeichnen', () => beginne('flaeche'), 'haupt'))];
   if (l.length) teile.push(bau('h2', `Gespeichert (${l.length})`));
   for (const z of l) {
@@ -836,7 +989,7 @@ function standortAn() {
     gelaufen();
     zeichne();
   }, f => {
-    if (f.code === 1) standortAus('Standort nicht erlaubt. Freigabe in den iPhone-Einstellungen unter Datenschutz, Ortungsdienste.');
+    if (f.code === 1) standortAus('Standort nicht erlaubt. Bitte in den Einstellungen des Handys freigeben (iPhone: Datenschutz, Ortungsdienste; Android: Standort, App-Berechtigungen).');
     else melde('Standort gerade nicht verfügbar.');
   }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
 }
@@ -881,6 +1034,7 @@ const groesse = new ResizeObserver(() => {
     zeichnungen = await db('ablage', 'get', 'zeichnungen') || [];
     entwurf = await db('ablage', 'get', 'entwurf') || null;
   } catch { melde('Der Gerätespeicher ist nicht verfügbar. Eingaben gehen beim Schließen verloren.'); }
+  try { vorhanden = new Set(await luft('getAllKeys')); } catch {}
   setzeRevier(r || beispielrevier(...START));
   if (entwurf) { punktWahl = entwurf.punkte.length - 1; zeigeLeiste(); melde('Deine angefangene Zeichnung ist noch da.'); }
   if (breite) zeigeStart();
