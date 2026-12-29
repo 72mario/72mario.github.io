@@ -2,7 +2,7 @@
 {
 const $ = id => document.getElementById(id);
 const START = [49.9, 7.5];
-const FASSUNG = '6.2 (29.12.2026)';
+const FASSUNG = '6.3 (29.12.2026)';
 const FARBEN = {
   Buche: '#c99a5b', Eiche: '#e3c93f', Fichte: '#5b7fb5', Douglasie: '#a27bb8', Kiefer: '#d98a7a', Lärche: '#e58fb0', Tanne: '#3f9c9c',
   Etablierung: '#d9ecc4', Qualifizierung: '#a5d07f', Dimensionierung: '#5fa84f', Reife: '#2c7a3f', Generationenwechsel: '#b98a4a', Zerfallsphase: '#8d6e52', 'Übriges Laubholz': '#8fbf6a', 'Übriges Nadelholz': '#6f8f8a', Blöße: '#f1efe6'
@@ -50,7 +50,7 @@ const aufSchirm = p => { const x = (p[0] - sicht.x) / sicht.z, y = (sicht.y - p[
 const vomSchirm = (px, py) => { const x = px - breite / 2, y = py - hoehe / 2; return [sicht.x + (x * sicht.c + y * sicht.s) * sicht.z, sicht.y - (y * sicht.c - x * sicht.s) * sicht.z]; };
 
 // Kartenwahl: '' ist die Waldeinteilung, sonst die Kennung einer PDF-Karte. Notizen und Zeichnungen gehören immer zu genau einer Karte.
-let karten = [], aktiv = '', versetzt = null, arbeitet = false;
+let karten = [], aktiv = '', versetzt = null, arbeitet = false, gezogen = null, ortGeaendert = null;
 const blattkarte = () => karten.find(k => k.id === aktiv);
 const hier = l => l.filter(e => (e.karte || '') === aktiv);
 
@@ -450,6 +450,7 @@ karte.addEventListener('pointerdown', e => {
   finger.set(e.pointerId, stelle(e));
   ziehe = -1;
   if (entwurf && !laeuft && finger.size === 1 && $('blatt').hidden) ziehe = naherPunkt(...stelle(e));
+  gezogen && finger.size > 1 ? lasseLos(false) : finger.size === 1 && greife(...stelle(e));
   if (finger.size === 2) { const [a, b] = [...finger.values()]; abstand = Math.hypot(a[0] - b[0], a[1] - b[1]); weg = 99; }
 });
 karte.addEventListener('pointermove', e => {
@@ -458,6 +459,12 @@ karte.addEventListener('pointermove', e => {
   finger.set(e.pointerId, neu);
   weg += Math.hypot(neu[0] - alt[0], neu[1] - alt[1]);
   if (weg < 8) return;
+  if (gezogen) {
+    const p = vomSchirm(neu[0] + gezogen.dx, neu[1] + gezogen.dy);
+    if (gezogen.n) [gezogen.n.lon, gezogen.n.lat] = geo(...p); else { notizOrt = p; ortGeaendert?.(); }
+    folgen = false;
+    return zeichne();
+  }
   if (ziehe >= 0) {
     entwurf.punkte[ziehe] = geo(...vomSchirm(...neu));
     punktWahl = ziehe;
@@ -477,6 +484,7 @@ karte.addEventListener('pointermove', e => {
 });
 const los = e => {
   if (!finger.delete(e.pointerId)) return;
+  if (gezogen) { const war = weg >= 8; lasseLos(e.type === 'pointerup' && war); if (war) return; }
   if (ziehe >= 0) {
     const i = ziehe;
     ziehe = -1;
@@ -491,6 +499,26 @@ const los = e => {
 karte.addEventListener('pointerup', los);
 karte.addEventListener('pointercancel', los);
 karte.addEventListener('wheel', e => { e.preventDefault(); zoom(e.deltaY > 0 ? 1.2 : 1 / 1.2, ...stelle(e)); }, { passive: false });
+// Das markierte Zeichen (gelbe Nadel oder gelb umrandeter Eintrag) lässt sich mit dem Finger ziehen
+function greife(px, py) {
+  if (!aktiv || entwurf || versetzt || $('blatt').hidden) return;
+  const n = gewaehlt?.karte && 'lon' in gewaehlt ? gewaehlt : null, q = n ? merc(n.lon, n.lat) : notizOrt;
+  if (!q) return;
+  const [x, y] = aufSchirm(q);
+  if (Math.hypot(px - x, py - (n ? y : y - 14)) < 34) gezogen = { n, dx: x - px, dy: y - py, von: n ? [n.lon, n.lat] : [...q] };
+}
+async function lasseLos(gilt) {
+  const g = gezogen;
+  gezogen = null;
+  const innen = Karten.enthaelt(blattkarte(), g.n ? merc(g.n.lon, g.n.lat) : notizOrt);
+  const zurueck = () => { if (g.n) [g.n.lon, g.n.lat] = g.von; else { notizOrt = g.von; ortGeaendert?.(); } zeichne(); };
+  if (!gilt || !innen) { zurueck(); if (gilt) melde('Diese Stelle liegt außerhalb der Karte.'); return; }
+  if (!g.n) return;
+  const neu = { ...g.n, geaendert: Date.now() };
+  if (!await merkeEintrag(neu)) return zurueck();
+  zeigeEintrag(neu);
+  melde('Verschoben und gespeichert.');
+}
 function tippe(px, py) {
   if (entwurf) {
     if (!$('blatt').hidden) return;
@@ -499,6 +527,12 @@ function tippe(px, py) {
     return setzePunkt(geo(x, y));
   }
   if (versetzt) return setzeUm(vomSchirm(px, py));
+  if (aktiv && notizOrt && !$('blatt').hidden) {       // neuer Eintrag ist offen: Nadel hierher setzen
+    const p = vomSchirm(px, py);
+    if (!Karten.enthaelt(blattkarte(), p)) return melde('Diese Stelle liegt außerhalb der Karte.');
+    notizOrt = p; ortGeaendert?.();
+    return zeichne();
+  }
   if (ebenen.notizen) {
     const nah = hier(notizen).map(n => { const [x, y] = aufSchirm(merc(n.lon, n.lat)); return [Math.hypot(px - x, py - (aktiv ? y : y - 14)), n]; }).filter(a => a[0] < 22).sort((a, b) => a[0] - b[0])[0];
     if (nah) return zeigeNotiz(nah[1]);
@@ -624,15 +658,23 @@ function eintrag(p, alt) {
     b.setAttribute('aria-pressed', a === art);
     wahl.append(b);
   }
-  const [lon, lat] = alt ? [alt.lon, alt.lat] : geo(...p);
-  blatt(alt ? 'Eintrag ändern' : 'Hier eintragen', wahl, eingabe('Bezeichnung (freiwillig)', titel), eingabe('Notiz (freiwillig)', text), bau('p', `${wo({ lat, lon })}. Bitte keine Personendaten eintragen.`, 'leise'),
+  const stellentext = bau('p', null, 'leise'), hierher = knopf('Auf meinen Standort setzen', () => {
+    if (!ort) return melde('Bitte zuerst „Mein Standort“ einschalten.');
+    if (!Karten.enthaelt(blattkarte(), ort.m)) return melde('Du bist außerhalb dieser Karte.');
+    notizOrt = [...ort.m]; ortGeaendert(); rueckeHoch(notizOrt); zeichne();
+  });
+  const jetzt = () => alt ? [alt.lon, alt.lat] : geo(...notizOrt);
+  ortGeaendert = () => { const [lon, lat] = jetzt(); stellentext.textContent = `${wo({ lat, lon })}. Bitte keine Personendaten eintragen.`; };
+  ortGeaendert();
+  blatt(alt ? 'Eintrag ändern' : 'Hier eintragen', ...(alt ? [] : [bau('p', 'Die gelbe Nadel mit dem Finger verschieben oder eine andere Stelle antippen.')]), wahl, eingabe('Bezeichnung (freiwillig)', titel), eingabe('Notiz (freiwillig)', text), stellentext,
     reihe(knopf('Speichern', async () => {
+      const [lon, lat] = jetzt();
       if (!art) return melde('Bitte zuerst ein Zeichen antippen.');
       const n = { ...(alt || { id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), lat, lon, waldort: '', zeit: Date.now(), karte: aktiv }), art, name: titel.value.trim(), text: text.value.trim(), geaendert: Date.now() };
       if (!await merkeEintrag(n)) return;
       blattZu();
       melde(`${n.name || n.art} gespeichert.`);
-    }, 'haupt')));
+    }, 'haupt'), ...(alt || !ort ? [] : [hierher])));
   if (!alt) rueckeHoch(p);
   zeichne();
 }
@@ -656,7 +698,7 @@ function zeigeEintrag(n) {
   const teile = n.name ? [bau('p', n.art)] : [], c = [n.lon, n.lat];
   if (n.text) { const t = bau('p', n.text); t.style.whiteSpace = 'pre-wrap'; teile.push(t); }
   if (ort) teile.push(bau('p', `Entfernung vom Standort: ${inM(abstandM([ort.lon, ort.lat], c))}`));
-  blatt(n.name || n.art, ...teile, bau('p', `${wo(n)}, eingetragen ${zeit(n.zeit)}`, 'leise'), reihe(knopf('Ändern', () => eintrag(null, n), 'haupt'), knopf('Versetzen', () => { blattZu(); versetzt = n; zeichne(); melde('Tippe auf die neue Stelle.'); }), w));
+  blatt(n.name || n.art, ...teile, bau('p', 'Zum Verschieben das Zeichen auf der Karte mit dem Finger ziehen.', 'leise'), bau('p', `${wo(n)}, eingetragen ${zeit(n.zeit)}`, 'leise'), reihe(knopf('Ändern', () => eintrag(null, n), 'haupt'), knopf('Weit versetzen', () => { blattZu(); versetzt = n; zeichne(); melde('Tippe auf die neue Stelle.'); }), w));
   rueckeHoch(merc(...c));
   zeichne();
 }
@@ -1258,7 +1300,11 @@ $('b-ebenen').onclick = zeigeEbenen;
 $('b-plus').onclick = () => zoom(1 / 1.6);
 $('b-minus').onclick = () => zoom(1.6);
 $('b-alles').onclick = () => { folgen = false; zeigeAlles(); };
-$('b-notiz').onclick = () => neueNotiz(ort ? ort.m : [sicht.x, sicht.y]);
+$('b-notiz').onclick = () => {
+  if (!aktiv) return neueNotiz(ort ? ort.m : [sicht.x, sicht.y]);
+  const p = ort && folgen ? [...ort.m] : [sicht.x, sicht.y];      // wer die Karte verschoben hat, meint die Stelle in der Bildmitte
+  Karten.enthaelt(blattkarte(), p) ? eintrag(p) : melde('Die Bildmitte liegt außerhalb der Karte. Bitte die Karte verschieben oder direkt auf die Stelle tippen.');
+};
 $('b-liste').onclick = zeigeListe;
 $('b-zeichnen').onclick = zeigeZeichnungen;
 $('b-daten').onclick = zeigeDaten;
