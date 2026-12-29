@@ -2,7 +2,7 @@
 {
 const $ = id => document.getElementById(id);
 const START = [49.9, 7.5];
-const FASSUNG = '6.1 (29.12.2026)';
+const FASSUNG = '6.2 (29.12.2026)';
 const FARBEN = {
   Buche: '#c99a5b', Eiche: '#e3c93f', Fichte: '#5b7fb5', Douglasie: '#a27bb8', Kiefer: '#d98a7a', Lärche: '#e58fb0', Tanne: '#3f9c9c',
   Etablierung: '#d9ecc4', Qualifizierung: '#a5d07f', Dimensionierung: '#5fa84f', Reife: '#2c7a3f', Generationenwechsel: '#b98a4a', Zerfallsphase: '#8d6e52', 'Übriges Laubholz': '#8fbf6a', 'Übriges Nadelholz': '#6f8f8a', Blöße: '#f1efe6'
@@ -40,14 +40,14 @@ async function db(lager, art, ...werte) {
 // ---------- Zustand ----------
 let revier, flaechen = [], notizen = [], gewaehlt = null, ort = null, wache = null, folgen = false, notizOrt = null;
 let ebenen = { flaechen: true, farbe: 'baumart', namen: true, notizen: true, luftbild: false, zeichnungen: true, farbeLuft: false };
-const sicht = { x: 0, y: 0, z: 1 };               // Mitte in Web-Mercator-Metern, Meter je Bildpunkt
+const sicht = { x: 0, y: 0, z: 1, c: 1, s: 0 };   // Mitte in Web-Mercator-Metern, Meter je Bildpunkt, Drehung (Kosinus, Sinus) zum Geraderichten von PDF-Karten
 const R = 6378137;
 const merc = (lon, lat) => [R * lon * Math.PI / 180, R * Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360))];
 const geo = (x, y) => [x / R * 180 / Math.PI, (2 * Math.atan(Math.exp(y / R)) - Math.PI / 2) * 180 / Math.PI];
 const karte = $('karte'), stift = karte.getContext('2d');
 let breite = 0, hoehe = 0;
-const aufSchirm = p => [(p[0] - sicht.x) / sicht.z + breite / 2, (sicht.y - p[1]) / sicht.z + hoehe / 2];
-const vomSchirm = (px, py) => [sicht.x + (px - breite / 2) * sicht.z, sicht.y - (py - hoehe / 2) * sicht.z];
+const aufSchirm = p => { const x = (p[0] - sicht.x) / sicht.z, y = (sicht.y - p[1]) / sicht.z; return [x * sicht.c - y * sicht.s + breite / 2, x * sicht.s + y * sicht.c + hoehe / 2]; };
+const vomSchirm = (px, py) => { const x = px - breite / 2, y = py - hoehe / 2; return [sicht.x + (x * sicht.c + y * sicht.s) * sicht.z, sicht.y - (y * sicht.c - x * sicht.s) * sicht.z]; };
 
 // Kartenwahl: '' ist die Waldeinteilung, sonst die Kennung einer PDF-Karte. Notizen und Zeichnungen gehören immer zu genau einer Karte.
 let karten = [], aktiv = '', versetzt = null, arbeitet = false;
@@ -126,6 +126,7 @@ function setzeRevier(d) {
 }
 function kopfzeile() {
   const s = $('datenstand'), k = blattkarte();
+  [sicht.c, sicht.s] = k ? Karten.drehung(k) : [1, 0];
   $('suche').hidden = !!k;
   s.className = k ? 'gross' : revier.beispiel ? 'beispiel' : '';
   s.textContent = k ? k.name : revier.beispiel ? 'Beispieldaten – alles erfunden, nicht für den Betrieb' : `${revier.name || 'Eigene Daten'}, Stand ${revier.stand || 'unbekannt'}`;
@@ -171,7 +172,12 @@ function zeigeBox(b, rand = 1.12) {
 }
 function zeigeStart() { entwurf?.punkte.length ? zeigeBox(alsFlaeche(entwurf).box.map((v, i) => v + (i < 2 ? -50 : 50)), 1.3) : zeigeAlles(); }
 function zeigeAlles() {
-  if (aktiv) return zeigeBox(Karten.box(blattkarte()), 1.04);
+  if (aktiv) {
+    const b = Karten.blick(blattkarte());
+    folgen = false;
+    sicht.x = b.x; sicht.y = b.y; sicht.z = Math.max(0.1, b.b / breite * 1.02, b.h / hoehe * 1.02);
+    return zeichne();
+  }
   zeigeBox(flaechen.reduce((a, f) => [Math.min(a[0], f.box[0]), Math.min(a[1], f.box[1]), Math.max(a[2], f.box[2]), Math.max(a[3], f.box[3])], [Infinity, Infinity, -Infinity, -Infinity]));
 }
 
@@ -343,7 +349,7 @@ function male() {
   stift.fillStyle = '#eef1ec';
   stift.fillRect(0, 0, breite, hoehe);
   const pdf = blattkarte(), foto = !pdf && ebenen.luftbild && (bild || vorhanden.size);
-  if (pdf) Karten.male(stift, pdf, [1 / sicht.z, 0, 0, -1 / sicht.z, breite / 2 - sicht.x / sicht.z, hoehe / 2 + sicht.y / sicht.z], dpr, breite, hoehe, zeichne);
+  if (pdf) Karten.male(stift, pdf, [sicht.c / sicht.z, sicht.s / sicht.z, sicht.s / sicht.z, -sicht.c / sicht.z, ...aufSchirm([0, 0])], dpr, breite, hoehe, zeichne);
   if (foto) maleKacheln();
   if (foto && bild) {
     const [a, b] = aufSchirm([bild.box[0], bild.box[3]]), [c, d] = aufSchirm([bild.box[2], bild.box[1]]);
@@ -458,8 +464,9 @@ karte.addEventListener('pointermove', e => {
     return zeigeLeiste();
   }
   folgen = false;
-  sicht.x -= (neu[0] - alt[0]) * sicht.z / n;
-  sicht.y += (neu[1] - alt[1]) * sicht.z / n;
+  const von = vomSchirm(...alt), bis = vomSchirm(...neu);
+  sicht.x -= (bis[0] - von[0]) / n;
+  sicht.y -= (bis[1] - von[1]) / n;
   if (n === 2) {
     const [a, b] = [...finger.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
     if (d > 0 && abstand > 0) zoom(abstand / d, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);

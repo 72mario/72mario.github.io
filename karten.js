@@ -208,7 +208,11 @@ const Karten = (() => {
       stift.restore();
     }
   }
-  const box = k => { const e = k.ecken.map(c => mal(k.m, c)), xs = e.map(c => c[0]), ys = e.map(c => c[1]); return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; };
+  const drehung = k => { const l = Math.hypot(k.m[0], k.m[1]); return [k.m[0] / l, k.m[1] / l]; };   // richtet die Blattkante waagerecht aus
+  const blick = k => {                                // Mitte und Größe des Kartenfelds in Metern
+    const xs = k.ecken.map(c => c[0]), ys = k.ecken.map(c => c[1]), l = Math.min(...xs), r = Math.max(...xs), o = Math.min(...ys), u = Math.max(...ys), m = mal(k.m, [(l + r) / 2, (o + u) / 2]);
+    return { x: m[0], y: m[1], b: (r - l) * Math.hypot(k.m[0], k.m[1]), h: (u - o) * Math.hypot(k.m[2], k.m[3]) };
+  };
   const enthaelt = (k, p) => { const [x, y] = mal(kehr(k.m), p); return x >= 0 && y >= 0 && x <= k.breite && y <= k.hoehe; };
-  return { ausPdf, ausDatei, alsDatei, male, box, enthaelt, alle: () => db('karten', 'getAll'), merke: k => db('karten', 'put', k), loesche: async k => { await db('karten', 'delete', k.id); await db('kacheln', 'delete', bereich(k)); } };
+  return { ausPdf, ausDatei, alsDatei, male, drehung, blick, enthaelt, alle: () => db('karten', 'getAll'), merke: k => db('karten', 'put', k), loesche: async k => { await db('karten', 'delete', k.id); await db('kacheln', 'delete', bereich(k)); } };
 })();
