@@ -2,7 +2,7 @@
 {
 const $ = id => document.getElementById(id);
 const START = [49.9, 7.5];
-const FASSUNG = '5 (28.12.2026)';
+const FASSUNG = '6 (29.12.2026)';
 const FARBEN = {
   Buche: '#c99a5b', Eiche: '#e3c93f', Fichte: '#5b7fb5', Douglasie: '#a27bb8', Kiefer: '#d98a7a', Lärche: '#e58fb0', Tanne: '#3f9c9c',
   Etablierung: '#d9ecc4', Qualifizierung: '#a5d07f', Dimensionierung: '#5fa84f', Reife: '#2c7a3f', Generationenwechsel: '#b98a4a', Zerfallsphase: '#8d6e52', 'Übriges Laubholz': '#8fbf6a', 'Übriges Nadelholz': '#6f8f8a', Blöße: '#f1efe6'
@@ -48,6 +48,11 @@ const karte = $('karte'), stift = karte.getContext('2d');
 let breite = 0, hoehe = 0;
 const aufSchirm = p => [(p[0] - sicht.x) / sicht.z + breite / 2, (sicht.y - p[1]) / sicht.z + hoehe / 2];
 const vomSchirm = (px, py) => [sicht.x + (px - breite / 2) * sicht.z, sicht.y - (py - hoehe / 2) * sicht.z];
+
+// Kartenwahl: '' ist die Waldeinteilung, sonst die Kennung einer PDF-Karte. Notizen und Zeichnungen gehören immer zu genau einer Karte.
+let karten = [], aktiv = '', versetzt = null, arbeitet = false;
+const blattkarte = () => karten.find(k => k.id === aktiv);
+const hier = l => l.filter(e => (e.karte || '') === aktiv);
 
 // ---------- Hilfen ----------
 function bau(tag, text, klasse) {
@@ -117,9 +122,16 @@ function setzeRevier(d) {
     flaeche.mitte = textpunkt(flaeche);
     return flaeche;
   });
-  const s = $('datenstand');
-  s.className = d.beispiel ? 'beispiel' : '';
-  s.textContent = d.beispiel ? 'Beispieldaten – alles erfunden, nicht für den Betrieb' : `${d.name || 'Eigene Daten'}, Stand ${d.stand || 'unbekannt'}`;
+  kopfzeile();
+}
+function kopfzeile() {
+  const s = $('datenstand'), k = blattkarte();
+  $('suche').hidden = !!k;
+  s.className = k ? 'gross' : revier.beispiel ? 'beispiel' : '';
+  s.textContent = k ? k.name : revier.beispiel ? 'Beispieldaten – alles erfunden, nicht für den Betrieb' : `${revier.name || 'Eigene Daten'}, Stand ${revier.stand || 'unbekannt'}`;
+  $('b-notiz').textContent = k ? 'Eintragen' : 'Neue Notiz';
+  $('b-liste').textContent = k ? 'Einträge' : 'Notizen';
+  $('b-alles').textContent = k ? 'Ganze Karte' : 'Revier';
 }
 // Beschriftungspunkt: Mitte des breitesten Schnitts, liegt immer in der Fläche
 function textpunkt(f) {
@@ -148,7 +160,7 @@ function inFlaeche(f, [x, y]) {
     return drin;
   });
 }
-const flaecheBei = p => flaechen.find(f => inFlaeche(f, p));
+const flaecheBei = p => aktiv ? undefined : flaechen.find(f => inFlaeche(f, p));
 
 function zeigeBox(b, rand = 1.12) {
   sicht.x = (b[0] + b[2]) / 2;
@@ -159,6 +171,7 @@ function zeigeBox(b, rand = 1.12) {
 }
 function zeigeStart() { entwurf?.punkte.length ? zeigeBox(alsFlaeche(entwurf).box.map((v, i) => v + (i < 2 ? -50 : 50)), 1.3) : zeigeAlles(); }
 function zeigeAlles() {
+  if (aktiv) return zeigeBox(Karten.box(blattkarte()), 1.04);
   zeigeBox(flaechen.reduce((a, f) => [Math.min(a[0], f.box[0]), Math.min(a[1], f.box[1]), Math.max(a[2], f.box[2]), Math.max(a[3], f.box[3])], [Infinity, Infinity, -Infinity, -Infinity]));
 }
 
@@ -287,7 +300,7 @@ function maleKacheln() {
 let bild = null, bildUhr, bildNr = 0;
 function ladeLuftbild() {
   clearTimeout(bildUhr);
-  if (!ebenen.luftbild) return;
+  if (!ebenen.luftbild || aktiv) return;
   if (offlineDa()) { bildNr++; bild = null; return; }
   bildUhr = setTimeout(() => {
     const nr = ++bildNr, [x0, y1] = vomSchirm(0, 0), [x1, y0] = vomSchirm(breite, hoehe), box = [x0, y0, x1, y1], f = Math.min(2, devicePixelRatio || 1);
@@ -329,14 +342,15 @@ function male() {
   stift.setTransform(dpr, 0, 0, dpr, 0, 0);
   stift.fillStyle = '#eef1ec';
   stift.fillRect(0, 0, breite, hoehe);
-  const foto = ebenen.luftbild && (bild || vorhanden.size);
+  const pdf = blattkarte(), foto = !pdf && ebenen.luftbild && (bild || vorhanden.size);
+  if (pdf) Karten.male(stift, pdf, [1 / sicht.z, 0, 0, -1 / sicht.z, breite / 2 - sicht.x / sicht.z, hoehe / 2 + sicht.y / sicht.z], dpr, breite, hoehe, zeichne);
   if (foto) maleKacheln();
   if (foto && bild) {
     const [a, b] = aufSchirm([bild.box[0], bild.box[3]]), [c, d] = aufSchirm([bild.box[2], bild.box[1]]);
     stift.drawImage(bild.i, a, b, c - a, d - b);
   }
   const [l0, u0] = vomSchirm(0, hoehe), [l1, u1] = vomSchirm(breite, 0);
-  if (ebenen.flaechen) for (const f of flaechen) {
+  if (!pdf && ebenen.flaechen) for (const f of flaechen) {
     if (f.box[0] > l1 || f.box[2] < l0 || f.box[1] > u1 || f.box[3] < u0) continue;
     stift.beginPath();
     for (const poly of f.polys) for (const r of poly) {
@@ -349,16 +363,19 @@ function male() {
     stift.strokeStyle = f === gewaehlt ? '#c8102e' : foto ? '#ffe600' : '#17402f';
     stift.stroke();
   }
-  if (ebenen.namen) for (const f of flaechen) {
+  if (!pdf && ebenen.namen) for (const f of flaechen) {
     if ((f.box[2] - f.box[0]) / sicht.z < 26) continue;
     const [x, y] = aufSchirm(f.mitte);
     if (x > -30 && y > -30 && x < breite + 30 && y < hoehe + 30) schrift(name(f), x, y, 15);
   }
-  if (ebenen.zeichnungen) for (const z of zeichnungen) if (z.id !== entwurf?.id) maleZeichnung(z);
+  if (ebenen.zeichnungen) for (const z of hier(zeichnungen)) if (z.id !== entwurf?.id) maleZeichnung(z);
   if (entwurf) maleZeichnung(entwurf, true);
-  if (ebenen.notizen) for (const n of notizen) {
+  if (ebenen.notizen) for (const n of hier(notizen)) {
     const [x, y] = aufSchirm(merc(n.lon, n.lat));
-    nadel(x, y, '#c8102e');
+    if (!pdf) { nadel(x, y, '#c8102e'); continue; }
+    if (x < -60 || y < -60 || x > breite + 60 || y > hoehe + 60) continue;
+    zeichen(stift, n.art, x, y, 15, n === gewaehlt || n === versetzt);
+    if (n.name && sicht.z < 9) schrift(n.name, x, y + 26, 13);
   }
   if (notizOrt) nadel(...aufSchirm(notizOrt), '#f2b705');
   if (ort) {
@@ -369,7 +386,34 @@ function male() {
   }
   const lat = geo(sicht.x, sicht.y)[1], m = sicht.z * Math.cos(lat * Math.PI / 180) * 100;
   $('massstab').textContent = `1 cm Bildschirm ≈ ${zahl(m * 0.64, m < 20 ? 1 : 0)} m`;
-  $('quelle').textContent = ebenen.luftbild ? '© GeoBasis-DE / LVermGeoRP 2025' : '';
+  $('quelle').textContent = pdf ? 'Quelle siehe Kartenrand' : ebenen.luftbild ? '© GeoBasis-DE / LVermGeoRP 2025' : '';
+}
+// Jagdliche Zeichen: Farbe und Strichbild in einem Feld von 24 x 24
+const JAGD = {
+  'Kanzel': ['#17402f', 'M7 5h10v7H7zM5 5l7-3 7 3M8 12l-2 9M16 12l2 9M7 17h10'],
+  'Ansitzleiter': ['#17402f', 'M9 21l3-17M15 21l3-17M10 16h6M10.6 12h6M11.3 8h6M5 8h6M5 8v5'],
+  'Drückjagdbock': ['#17402f', 'M6 9h12v5H6zM7 14l-1 7M17 14l1 7M6 9V5M18 9V5'],
+  'Kirrung': ['#8a4b08', 'M8 9h.1M13 7h.1M17 10h.1M7 14h.1M12 12h.1M16 15h.1M11 17h.1'],
+  'Salzlecke': ['#8a4b08', 'M12 21V10M8 4h8v6H8z'],
+  'Wildacker': ['#4b7d1c', 'M12 21v-9M12 14C7 14 5 11 5 7c5 0 7 3 7 7M12 11c0-4 2-6 7-6 0 4-2 7-7 7'],
+  'Suhle': ['#1c5f9c', 'M3 9c3-3 6 3 9 0s6 3 9 0M3 15c3-3 6 3 9 0s6 3 9 0'],
+  'Wechsel': ['#6a3d9a', 'M4 8h15l-4-4M20 16H5l4 4'],
+  'Wildkamera': ['#333333', 'M4 8h4l2-3h4l2 3h4v11H4zM12 10.500a3 3 0 1 0 .01 0'],
+  'Wildschaden': ['#c8102e', 'M12 4v10M12 19v.1'],
+  'Fallwild, Nachsuche': ['#c8102e', 'M6 6l12 12M18 6L6 18'],
+  'Sammelplatz': ['#b8560b', 'M7 21V4l11 4-11 4'],
+  'Parkplatz': ['#1c5f9c', 'M9 20V5h4.500a4 4 0 0 1 0 8.500H9'],
+  'Sonstiges': ['#555555', 'M12 11.500v1']
+};
+const formen = Object.fromEntries(Object.entries(JAGD).map(([n, v]) => [n, new Path2D(v[1])]));
+function zeichen(st, art, x, y, r, stark) {
+  const [farbe] = JAGD[art] || JAGD.Sonstiges, m = r * 1.35 / 24;
+  st.save();
+  st.beginPath(); st.arc(x, y, r + (stark ? 4 : 0), 0, 7); st.fillStyle = farbe; st.fill();
+  st.lineWidth = stark ? 4 : 2; st.strokeStyle = stark ? '#f2b705' : '#fff'; st.stroke();
+  st.translate(x - 12 * m, y - 12 * m); st.scale(m, m);
+  st.lineWidth = 2.4; st.lineCap = st.lineJoin = 'round'; st.strokeStyle = '#fff'; st.stroke(formen[art] || formen.Sonstiges);
+  st.restore();
 }
 function nadel(x, y, farbe) {
   stift.beginPath();
@@ -447,16 +491,19 @@ function tippe(px, py) {
     const [x, y] = vomSchirm(px, py);
     return setzePunkt(geo(x, y));
   }
-  if (ebenen.notizen) for (const n of notizen) {
-    const [x, y] = aufSchirm(merc(n.lon, n.lat));
-    if (Math.hypot(px - x, py - (y - 14)) < 22) return zeigeNotiz(n);
+  if (versetzt) return setzeUm(vomSchirm(px, py));
+  if (ebenen.notizen) {
+    const nah = hier(notizen).map(n => { const [x, y] = aufSchirm(merc(n.lon, n.lat)); return [Math.hypot(px - x, py - (aktiv ? y : y - 14)), n]; }).filter(a => a[0] < 22).sort((a, b) => a[0] - b[0])[0];
+    if (nah) return zeigeNotiz(nah[1]);
   }
-  const z = ebenen.zeichnungen && [...zeichnungen].reverse().find(z => linieNah(z, px, py));
+  const z = ebenen.zeichnungen && [...hier(zeichnungen)].reverse().find(z => linieNah(z, px, py));
   if (z) return zeigeZeichnung(z);
   const p = vomSchirm(px, py), f = flaecheBei(p);
   if (f) return zeigeWaldort(f, p);
-  const innen = ebenen.zeichnungen && zeichnungen.find(z => zeichnungTrifft(z, p));
-  innen ? zeigeZeichnung(innen) : blattZu();
+  const innen = ebenen.zeichnungen && hier(zeichnungen).find(z => zeichnungTrifft(z, p));
+  if (innen) return zeigeZeichnung(innen);
+  if (!aktiv || !$('blatt').hidden) return blattZu();
+  Karten.enthaelt(blattkarte(), p) ? eintrag(p) : melde('Diese Stelle liegt außerhalb der Karte.');
 }
 
 // ---------- Blätter ----------
@@ -475,7 +522,7 @@ function zeigeWaldort(f, p) {
   const teile = [];
   if (revier.beispiel) teile.push(bau('p', 'Erfundene Beispieldaten', 'leise'));
   teile.push(k);
-  const eigeneZ = ebenen.zeichnungen && p ? zeichnungen.filter(z => zeichnungTrifft(z, p)) : [];
+  const eigeneZ = ebenen.zeichnungen && p ? hier(zeichnungen).filter(z => zeichnungTrifft(z, p)) : [];
   if (eigeneZ.length) teile.push(reihe(...eigeneZ.map(z => knopf(`${z.name}: ${kurzwert(z)}`, () => zeigeZeichnung(z)))));
   if (f.ganzerWaldort) {
     teile.push(bau('h2', 'Baumarten im ganzen Waldort'), bau('p', `${zahl(ha)} ha, Vorrat ${zahl(summe(b => b.vorrat), 0)} Efm, Zuwachs ${zahl(summe(b => b.zuwachs))} Efm/J, Planung ${zahl(summe(b => b.einschlag_efm), 0)} Efm.`));
@@ -493,7 +540,7 @@ function zeigeWaldort(f, p) {
   if (!f.bestand.length) teile.push(bau('p', 'Keine Bestandesdaten hinterlegt.'));
   if (f.p.waldfunktionen?.length) teile.push(bau('h2', 'Waldfunktionen'), bau('p', [].concat(f.p.waldfunktionen).join(', ')));
   if (f.kommentar) teile.push(bau('h2', 'Kommentar'), bau('p', f.kommentar));
-  const eigene = notizen.filter(n => n.waldort === name(f));
+  const eigene = hier(notizen).filter(n => n.waldort === name(f));
   if (eigene.length) { teile.push(bau('h2', 'Eigene Notizen')); eigene.forEach(n => teile.push(notizzeile(n))); }
   teile.push(reihe(knopf('Notiz an dieser Stelle', () => neueNotiz(p || f.mitte), 'haupt')));
   blatt('Waldort ' + name(f), ...teile);
@@ -512,6 +559,7 @@ function notizzeile(n) {
   return d;
 }
 function zeigeNotiz(n) {
+  if (n.karte) return zeigeEintrag(n);
   gewaehlt = null;
   notizOrt = null;
   let sicher = false;
@@ -525,6 +573,7 @@ function zeigeNotiz(n) {
   zeichne();
 }
 function neueNotiz(p) {
+  if (aktiv) return eintrag(p);
   gewaehlt = null;
   notizOrt = p;
   const f = flaecheBei(p), art = bau('select'), text = bau('textarea'), feld = eingabe;
@@ -543,6 +592,202 @@ function neueNotiz(p) {
     }, 'haupt')));
   zeichne();
 }
+// ---------- Jagdkarte: Einträge ----------
+const wo = n => `${n.lat.toFixed(5)}, ${n.lon.toFixed(5)}`;
+function rueckeHoch(p) {                             // Stelle über das Blatt schieben, damit sie sichtbar bleibt
+  const [x, y] = aufSchirm(p), oben = innerWidth >= 800 ? hoehe : Math.max(60, $('blatt').getBoundingClientRect().top - karte.getBoundingClientRect().top);
+  if (y > oben - 45) { sicht.y -= (y - oben * 0.55) * sicht.z; folgen = false; }
+  if (x < 30 || x > breite - 30) { sicht.x += (x - breite / 2) * sicht.z; folgen = false; }
+}
+function eintrag(p, alt) {
+  gewaehlt = alt || null;
+  notizOrt = alt ? null : p;
+  let art = alt?.art || '';
+  const titel = bau('input'), text = bau('textarea'), wahl = bau('div', null, 'zeichenwahl');
+  titel.maxLength = 40; titel.value = alt?.name || ''; titel.placeholder = 'z. B. Kanzel 3';
+  text.value = alt?.text || ''; text.placeholder = 'Zustand, Windrichtung, was ist zu tun?';
+  const dpr = devicePixelRatio || 1;
+  for (const a in JAGD) {
+    const b = knopf('', () => { art = a; for (const c of wahl.children) c.setAttribute('aria-pressed', c === b); }), c = bau('canvas');
+    c.width = c.height = 34 * dpr;
+    const st = c.getContext('2d');
+    st.scale(dpr, dpr);
+    zeichen(st, a, 17, 17, 15);
+    b.append(c, bau('span', a));
+    b.setAttribute('aria-pressed', a === art);
+    wahl.append(b);
+  }
+  const [lon, lat] = alt ? [alt.lon, alt.lat] : geo(...p);
+  blatt(alt ? 'Eintrag ändern' : 'Hier eintragen', wahl, eingabe('Bezeichnung (freiwillig)', titel), eingabe('Notiz (freiwillig)', text), bau('p', `${wo({ lat, lon })}. Bitte keine Personendaten eintragen.`, 'leise'),
+    reihe(knopf('Speichern', async () => {
+      if (!art) return melde('Bitte zuerst ein Zeichen antippen.');
+      const n = { ...(alt || { id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), lat, lon, waldort: '', zeit: Date.now(), karte: aktiv }), art, name: titel.value.trim(), text: text.value.trim(), geaendert: Date.now() };
+      if (!await merkeEintrag(n)) return;
+      blattZu();
+      melde(`${n.name || n.art} gespeichert.`);
+    }, 'haupt')));
+  if (!alt) rueckeHoch(p);
+  zeichne();
+}
+async function merkeEintrag(n) {
+  try { await db('notizen', 'put', n); } catch { melde('Speichern nicht möglich. Ist der private Modus aktiv?'); return false; }
+  notizen = notizen.some(a => a.id === n.id) ? notizen.map(a => a.id === n.id ? n : a) : [...notizen, n];
+  ebenen.notizen = true;
+  navigator.storage?.persist?.();
+  return true;
+}
+function zeigeEintrag(n) {
+  gewaehlt = n;
+  notizOrt = null;
+  let sicher = false;
+  const w = knopf('Löschen', async () => {
+    if (!sicher) { sicher = true; w.textContent = 'Wirklich löschen?'; return; }
+    try { await db('notizen', 'delete', n.id); } catch { return melde('Löschen nicht möglich.'); }
+    notizen = notizen.filter(a => a.id !== n.id);
+    blattZu();
+  }, 'weg');
+  const teile = n.name ? [bau('p', n.art)] : [], c = [n.lon, n.lat];
+  if (n.text) { const t = bau('p', n.text); t.style.whiteSpace = 'pre-wrap'; teile.push(t); }
+  if (ort) teile.push(bau('p', `Entfernung vom Standort: ${inM(abstandM([ort.lon, ort.lat], c))}`));
+  blatt(n.name || n.art, ...teile, bau('p', `${wo(n)}, eingetragen ${zeit(n.zeit)}`, 'leise'), reihe(knopf('Ändern', () => eintrag(null, n), 'haupt'), knopf('Versetzen', () => { blattZu(); versetzt = n; zeichne(); melde('Tippe auf die neue Stelle.'); }), w));
+  rueckeHoch(merc(...c));
+  zeichne();
+}
+async function setzeUm(p) {
+  const n = versetzt;
+  if (!Karten.enthaelt(blattkarte(), p)) return melde('Diese Stelle liegt außerhalb der Karte.');
+  versetzt = null;
+  const [lon, lat] = geo(...p), neu = { ...n, lon, lat, geaendert: Date.now() };
+  if (await merkeEintrag(neu)) zeigeEintrag(neu); else zeichne();
+}
+function zeigeEintraege() {
+  gewaehlt = null;
+  const reihenfolge = Object.keys(JAGD), l = [...hier(notizen)].sort((a, b) => reihenfolge.indexOf(a.art) - reihenfolge.indexOf(b.art) || (a.name || '').localeCompare(b.name || '', 'de', { numeric: true }));
+  blatt(`Einträge (${l.length})`, ...(l.length ? l.map(n => {
+    const d = bau('div', null, 'notiz');
+    d.append(bau('b', n.name ? `${n.name} (${n.art})` : n.art), bau('div', n.text), reihe(knopf('Auf Karte zeigen', () => {
+      const [x, y] = merc(n.lon, n.lat);
+      folgen = false; ebenen.notizen = true;
+      zeigeBox([x - 250, y - 250, x + 250, y + 250]);
+      zeigeEintrag(n);
+    })));
+    return d;
+  }) : [bau('p', 'Noch nichts eingetragen. Tippe auf die Karte oder unten auf „Eintragen“.')]));
+  zeichne();
+}
+
+// ---------- Kartenwahl ----------
+async function waehle(id) {
+  if (entwurf) return melde('Bitte zuerst die Zeichnung abschließen.');
+  aktiv = id; versetzt = null; folgen = false; bild = null;
+  blattZu();
+  kopfzeile();
+  db('ablage', 'put', aktiv, 'aktiv').catch(() => {});
+  zeigeAlles();
+}
+function zeigeKarten() {
+  if (entwurf) return melde('Bitte zuerst die Zeichnung abschließen.');
+  gewaehlt = null; notizOrt = null; versetzt = null;
+  const eine = (id, titel, unten, ...mehr) => {
+    const d = bau('div', null, 'karteneintrag'), b = knopf('', () => waehle(id), 'kartenknopf');
+    b.append(bau('b', titel), bau('span', unten));
+    b.setAttribute('aria-pressed', id === aktiv);
+    d.append(b, ...mehr);
+    return d;
+  };
+  blatt('Karten', eine('', 'Waldeinteilung', revier.beispiel ? 'Beispieldaten' : `${revier.name || 'Forsteinrichtung'}, ${flaechen.length} Waldorte`),
+    ...karten.map(k => { const n = notizen.filter(a => a.karte === k.id).length, z = zeichnungen.filter(a => a.karte === k.id).length; return eine(k.id, k.name, `PDF-Karte, ${n} ${n === 1 ? 'Eintrag' : 'Einträge'}${z ? `, ${z} ${z === 1 ? 'Zeichnung' : 'Zeichnungen'}` : ''}`, knopf('Verwalten', () => verwalte(k))); }),
+    reihe(knopf('PDF-Karte laden', () => holePdf(), 'haupt')),
+    bau('p', 'Gebraucht wird eine georeferenzierte PDF, wie für Avenza Maps. Karte und Einträge bleiben auf diesem Gerät und funktionieren ohne Netz. Jede Karte hat ihre eigenen Einträge.', 'leise'));
+  zeichne();
+}
+let pdfZiel = null;
+function holePdf(k) { if (arbeitet) return melde('Es wird gerade eine Karte geladen.'); pdfZiel = k || null; $('pdfdatei').click(); }
+$('pdfdatei').onchange = async e => {
+  const d = e.target.files[0];
+  e.target.value = '';
+  if (!d || arbeitet) return;
+  arbeitet = true;
+  const text = bau('p', 'Die Datei wird gelesen …'), balken = bau('progress');
+  blatt('Karte laden', text, balken, bau('p', 'Bitte die App offen lassen. Das dauert je nach Handy bis zu einer Minute.', 'leise'));
+  let wach = null;
+  try { wach = await navigator.wakeLock?.request('screen'); } catch {}
+  try {
+    const kopf = await d.slice(0, 1024).text();
+    let k, dazu = '';
+    if (kopf.includes('%PDF-')) {
+      const alt = pdfZiel || karten.find(a => a.datei === d.name);
+      k = await Karten.ausPdf(d, merc, (i, n) => { text.textContent = `Die Karte wird aufbereitet: ${i} von ${n} Teilen.`; balken.max = n; balken.value = i; }, alt);
+      dazu = alt ? ' ausgetauscht. Die Einträge sind geblieben.' : ' geladen. Tippe auf die Karte, um etwas einzutragen.';
+    } else if (kopf.trimStart().startsWith('{')) {
+      const inhalt = JSON.parse(await d.text());
+      k = await Karten.ausDatei(inhalt);
+      dazu = ` geladen, ${await uebernimm(inhalt, k.id)} Einträge und Zeichnungen übernommen.`;
+    } else throw new Error(`„${d.name}“ ist keine PDF.`);
+    karten = [...karten.filter(a => a.id !== k.id), k].sort((a, b) => a.name.localeCompare(b.name, 'de', { numeric: true }));
+    navigator.storage?.persist?.();
+    await waehle(k.id);
+    melde(`„${k.name}“${dazu}`);
+  } catch (f) {
+    blatt('Karte nicht geladen', bau('p', f instanceof SyntaxError ? `„${d.name}“ ist keine Kartendatei.` : f.message || 'Laden nicht möglich.'), reihe(knopf('Zurück zu den Karten', zeigeKarten)));
+  } finally { arbeitet = false; wach?.release().catch(() => {}); }
+};
+// Einträge aus einer Sicherung: Neueres gewinnt, vorhandene andere Einträge bleiben
+async function uebernimm(d, id) {
+  let zahlNeu = 0;
+  const t = (s, n) => String(s ?? '').slice(0, n), gut = (lon, lat) => Number.isFinite(lon) && Number.isFinite(lat) && Math.abs(lon) <= 180 && Math.abs(lat) <= 85;
+  const neuer = (a, b) => !b || (a.geaendert || a.zeit || 0) > (b.geaendert || b.zeit || 0);
+  for (const n of Array.isArray(d.eintraege) ? d.eintraege : []) {
+    if (!gut(n.lon, n.lat) || !n.id) continue;
+    const da = notizen.find(a => a.id === n.id), e = { id: t(n.id, 40), karte: id, art: JAGD[n.art] ? n.art : 'Sonstiges', name: t(n.name, 40), text: t(n.text, 4000), lon: n.lon, lat: n.lat, waldort: '', zeit: +n.zeit || Date.now(), geaendert: +n.geaendert || +n.zeit || 0 };
+    if ((da && da.karte !== id) || !neuer(e, da)) continue;
+    if (await merkeEintrag(e)) zahlNeu++;
+  }
+  for (const z of Array.isArray(d.zeichnungen) ? d.zeichnungen : []) {
+    if (!['flaeche', 'linie'].includes(z.art) || !z.id || !Array.isArray(z.punkte) || z.punkte.length < 2 || !z.punkte.every(c => gut(c[0], c[1]))) continue;
+    const da = zeichnungen.find(a => a.id === z.id), e = { id: t(z.id, 40), karte: id, art: z.art, name: t(z.name, 60), farbe: ZFARBEN[z.farbe] ? z.farbe : 'Rot', notiz: t(z.notiz, 4000), punkte: z.punkte, zeit: +z.zeit || Date.now(), geaendert: +z.geaendert || 0 };
+    if ((da && da.karte !== id) || !neuer(e, da)) continue;
+    const neu = da ? zeichnungen.map(a => a.id === e.id ? e : a) : [...zeichnungen, e];
+    await merkeZeichnungen(neu);
+    zeichnungen = neu; zahlNeu++;
+  }
+  return zahlNeu;
+}
+function verwalte(k) {
+  const titel = bau('input'), n = notizen.filter(a => a.karte === k.id), z = zeichnungen.filter(a => a.karte === k.id), summe = n.length + z.length;
+  titel.maxLength = 60; titel.value = k.name;
+  let sicher = false;
+  const w = knopf('Karte löschen', async () => {
+    if (!sicher) { sicher = true; w.textContent = summe ? `Karte und ${summe} Einträge löschen?` : 'Wirklich löschen?'; return; }
+    try {
+      for (const a of n) await db('notizen', 'delete', a.id);
+      const rest = zeichnungen.filter(a => a.karte !== k.id);
+      await merkeZeichnungen(rest);
+      await Karten.loesche(k);
+      notizen = notizen.filter(a => a.karte !== k.id); zeichnungen = rest; karten = karten.filter(a => a.id !== k.id);
+    } catch { return melde('Löschen nicht möglich.'); }
+    if (aktiv === k.id) await waehle('');
+    zeigeKarten();
+  }, 'weg');
+  let datei = null;
+  const sichern = knopf('Karte mit Einträgen sichern', async () => {      // erst vorbereiten, dann teilen: das iPhone verlangt dafür ein eigenes Tippen
+    if (datei) return gib(datei);
+    sichern.disabled = true; sichern.textContent = 'Wird vorbereitet …';
+    try { datei = new File([await Karten.alsDatei(k, n, z)], `Karte_${k.name.replace(/[^\p{L}\d]+/gu, '-')}_${tag()}.json`, { type: 'application/json' }); sichern.textContent = 'Fertig, jetzt speichern oder senden'; }
+    catch (e) { sichern.textContent = 'Karte mit Einträgen sichern'; melde(e.message || 'Sichern nicht möglich.'); }
+    sichern.disabled = false;
+  });
+  blatt(k.name, eingabe('Name der Karte', titel), reihe(knopf('Name speichern', async () => {
+    const neu = { ...k, name: titel.value.trim() || k.name };
+    try { await Karten.merke(neu); } catch { return melde('Speichern nicht möglich.'); }
+    karten = karten.map(a => a.id === k.id ? neu : a);
+    kopfzeile(); zeigeKarten();
+  }, 'haupt')),
+    bau('h2', 'Neuer Kartenstand'), bau('p', 'Die PDF wird ersetzt, alle Einträge bleiben an ihrer Stelle.', 'leise'), reihe(knopf('PDF austauschen', () => holePdf(k))),
+    bau('h2', 'Sichern'), bau('p', 'Eine Datei mit Karte, Einträgen und Zeichnungen. Sie lässt sich über „PDF-Karte laden“ auch auf einem anderen Handy öffnen. Vorsicht beim Weitergeben: Die Hochsitze sind enthalten.', 'leise'), reihe(sichern),
+    bau('p', `Datei: ${k.datei}, geladen ${zeit(k.zeit)}. Raumbezug passt auf ${k.rest < 1 ? 'unter 1' : zahl(k.rest, 0)} m.`, 'leise'), reihe(w));
+}
+
 function zeigeEbenen() {
   gewaehlt = null;
   const haken = (feld, text) => {
@@ -564,19 +809,21 @@ function zeigeEbenen() {
   const l = bau('label', null, 'feld');
   l.append(bau('span', 'Einfärbung'), wahl);
   legen();
+  if (aktiv) { blatt('Ebenen', haken('notizen', 'Einträge'), haken('zeichnungen', 'Eigene Zeichnungen'), reihe(knopf('Andere Karte wählen', zeigeKarten))); return zeichne(); }
   blatt('Ebenen', haken('flaechen', 'Waldeinteilung'), haken('namen', 'Waldortbezeichnung'), haken('notizen', 'Eigene Notizen'), haken('zeichnungen', 'Eigene Zeichnungen'), haken('luftbild', 'Luftbild DOP20, Juni 2025'), haken('farbeLuft', 'Farben auch über dem Luftbild'),
     bau('p', 'Ohne Netz ist das Luftbild nur zu sehen, wenn es vorher unter „Daten“ geladen wurde. Der Kartendienst des Landes erfährt, welcher Kartenausschnitt abgerufen wird. Bestandesdaten und Notizen werden nicht übertragen.', 'leise'), l, legende);
   zeichne();
 }
 function merkeEbenen() { zeichne(); db('ablage', 'put', ebenen, 'ebenen').catch(() => {}); }
 function zeigeListe() {
+  if (aktiv) return zeigeEintraege();
   gewaehlt = null;
-  const l = [...notizen].sort((a, b) => b.zeit - a.zeit);
+  const l = [...hier(notizen)].sort((a, b) => b.zeit - a.zeit);
   blatt(`Notizen (${l.length})`, ...(l.length ? [reihe(knopf('Als Datei sichern', sichere, 'haupt')), ...l.map(notizzeile)] : [bau('p', 'Noch keine Notizen. Tippe unten auf „Neue Notiz“ oder auf einen Waldort.')]));
   zeichne();
 }
 async function sichere() {
-  const inhalt = JSON.stringify({ type: 'FeatureCollection', name: 'FE mobil Notizen', features: notizen.map(({ lat, lon, ...p }) => ({ type: 'Feature', properties: { ...p, zeit: new Date(p.zeit).toISOString() }, geometry: { type: 'Point', coordinates: [lon, lat] } })) }, null, 1);
+  const inhalt = JSON.stringify({ type: 'FeatureCollection', name: 'FE mobil Notizen', features: hier(notizen).map(({ lat, lon, ...p }) => ({ type: 'Feature', properties: { ...p, zeit: new Date(p.zeit).toISOString() }, geometry: { type: 'Point', coordinates: [lon, lat] } })) }, null, 1);
   gib(new File([inhalt], `FE-Notizen_${tag()}.json`, { type: 'application/json' }));
 }
 function tag() { const t = new Date(); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; }
@@ -640,6 +887,7 @@ function offlineTeil() {
   return d;
 }
 async function legeBeispiel(lat, lon) {
+  if (aktiv) await waehle('');
   setzeRevier(beispielrevier(lat, lon));
   try { await db('ablage', 'put', revier, 'revier'); } catch { melde('Konnte nicht dauerhaft gespeichert werden.'); }
   blattZu();
@@ -650,8 +898,10 @@ $('datei').onchange = async e => {
   e.target.value = '';
   if (!d) return;
   try {
+    if ((await d.slice(0, 1024).text()).includes('%PDF-')) throw new Error('Das ist eine PDF. Karten lädst du oben unter „Karten“.');
     const neu = pruefe(JSON.parse(await d.text()));
     await db('ablage', 'put', neu, 'revier');
+    if (aktiv) await waehle('');
     setzeRevier(neu);
     navigator.storage?.persist?.();
     blattZu();
@@ -719,7 +969,7 @@ const merkeZeichnungen = neu => db('ablage', 'put', neu, 'zeichnungen');
 
 function beginne(art, vorlage) {
   blattZu();
-  entwurf = vorlage ? { ...vorlage, punkte: vorlage.punkte.map(c => [...c]) } : { art, punkte: [] };
+  entwurf = vorlage ? { ...vorlage, punkte: vorlage.punkte.map(c => [...c]) } : { art, punkte: [], ...(aktiv ? { karte: aktiv } : {}) };
   punktWahl = entwurf.punkte.length - 1;
   ebenen.zeichnungen = true;
   zeigeLeiste();
@@ -847,7 +1097,7 @@ const eingabe = (t, e) => { const l = bau('label', null, 'feld'); l.append(bau('
 function angaben(z, sichern) {
   const titel = bau('input'), farbe = bau('select'), text = bau('textarea');
   let nr = 1;
-  while (zeichnungen.some(a => a.name === `${artName(z.art)} ${nr}`)) nr++;
+  while (hier(zeichnungen).some(a => a.name === `${artName(z.art)} ${nr}`)) nr++;
   titel.value = z.name || `${artName(z.art)} ${nr}`;
   titel.maxLength = 60;
   for (const f in ZFARBEN) farbe.append(bau('option', f));
@@ -864,6 +1114,7 @@ function angaben(z, sichern) {
     }, 'haupt')));
 }
 function waldorteVon(z) {
+  if (aktiv) return [];
   const l = new Set();
   for (const c of z.punkte) { const f = flaecheBei(merc(c[0], c[1])); if (f) l.add(name(f)); }
   if (z.art === 'flaeche') for (const f of flaechen) if (zeichnungTrifft(z, f.mitte)) l.add(name(f));
@@ -895,7 +1146,7 @@ function zeigeZeichnung(z) {
 }
 function zeigeZeichnungen() {
   gewaehlt = null;
-  const l = [...zeichnungen].sort((a, b) => b.geaendert - a.geaendert);
+  const l = [...hier(zeichnungen)].sort((a, b) => b.geaendert - a.geaendert);
   const teile = [bau('p', 'Punkte auf die Karte tippen oder die Linie mit dem Handy ablaufen.'),
     reihe(knopf('Strecke zeichnen', () => beginne('linie'), 'haupt'), knopf('Fläche zeichnen', () => beginne('flaeche'), 'haupt'))];
   if (l.length) teile.push(bau('h2', `Gespeichert (${l.length})`));
@@ -908,7 +1159,7 @@ function zeigeZeichnungen() {
     d.append(reihe(knopf('Auf Karte zeigen', () => { folgen = false; ebenen.zeichnungen = true; zeigeZeichnung(z); const b = alsFlaeche(z).box, h = Math.max(b[3] - b[1], 60); zeigeBox([b[0] - 20, b[1] - h * 1.8, b[2] + 20, b[3] + 20], 1.3); })));
     teile.push(d);
   }
-  if (l.length || notizen.length) teile.push(bau('h2', 'Auf den PC bringen'), bau('p', 'Alle Zeichnungen und Notizen in einer Datei für Google Earth Pro.', 'leise'), reihe(knopf('Als KML sichern', sichereKml)));
+  if (l.length || hier(notizen).length) teile.push(bau('h2', 'Auf den PC bringen'), bau('p', 'Alle Zeichnungen und Einträge dieser Karte in einer Datei für Google Earth Pro.', 'leise'), reihe(knopf('Als KML sichern', sichereKml)));
   blatt('Zeichnen und messen', ...teile);
   zeichne();
 }
@@ -916,13 +1167,13 @@ function kml() {
   const x = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]).replace(/[^\t\n\r -\uFFFD]/gu, '');
   const farbe = (h, a) => a + h.slice(5, 7) + h.slice(3, 5) + h.slice(1, 3), ko = p => p.map(c => `${c[0].toFixed(7)},${c[1].toFixed(7)}`).join(' ');
   const stile = Object.entries(ZFARBEN).map(([n, h], i) => `<Style id="f${i}"><LineStyle><color>${farbe(h, 'ff')}</color><width>4</width></LineStyle><PolyStyle><color>${farbe(h, '40')}</color></PolyStyle></Style>`).join('\n');
-  const marken = zeichnungen.map(z => {
+  const marken = hier(zeichnungen).map(z => {
     const fl = z.art === 'flaeche', text = [fl ? `Fläche ${kurzwert(z)}, Umfang ${inM(laengeM(z.punkte, true))}` : `Länge ${kurzwert(z)}`, z.notiz, genauText(z), `Stand ${zeit(z.geaendert)}`].filter(Boolean).join('\n');
     const form = fl ? `<Polygon><tessellate>1</tessellate><outerBoundaryIs><LinearRing><coordinates>${ko([...z.punkte, z.punkte[0]])}</coordinates></LinearRing></outerBoundaryIs></Polygon>` : `<LineString><tessellate>1</tessellate><coordinates>${ko(z.punkte)}</coordinates></LineString>`;
     return `<Placemark><name>${x(z.name)}</name><description>${x(text)}</description><styleUrl>#f${Math.max(0, Object.keys(ZFARBEN).indexOf(z.farbe))}</styleUrl>${form}</Placemark>`;
   });
-  const punkte = notizen.map(n => `<Placemark><name>${x(n.art + (n.waldort ? ' ' + n.waldort : ''))}</name><description>${x(n.text + '\n' + zeit(n.zeit))}</description><Point><coordinates>${ko([[n.lon, n.lat]])}</coordinates></Point></Placemark>`);
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>FE mobil</name>\n${stile}\n<Folder><name>Zeichnungen</name>\n${marken.join('\n')}\n</Folder>\n<Folder><name>Notizen</name>\n${punkte.join('\n')}\n</Folder>\n</Document></kml>\n`;
+  const punkte = hier(notizen).map(n => `<Placemark><name>${x(n.name ? `${n.name} (${n.art})` : n.art + (n.waldort ? ' ' + n.waldort : ''))}</name><description>${x(n.text + '\n' + zeit(n.zeit))}</description><Point><coordinates>${ko([[n.lon, n.lat]])}</coordinates></Point></Placemark>`);
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${x(blattkarte()?.name || 'FE mobil')}</name>\n${stile}\n<Folder><name>Zeichnungen</name>\n${marken.join('\n')}\n</Folder>\n<Folder><name>Notizen</name>\n${punkte.join('\n')}\n</Folder>\n</Document></kml>\n`;
 }
 const sichereKml = () => gib(new File([kml()], `FE-Zeichnungen_${tag()}.kml`, { type: 'application/vnd.google-earth.kml+xml' }));
 function maleZeichnung(z, aktiv) {
@@ -986,7 +1237,7 @@ function standortAn() {
     const { latitude: lat, longitude: lon, accuracy: genau } = g.coords;
     ort = { lat, lon, genau, m: merc(lon, lat) };
     if (folgen) { sicht.x = ort.m[0]; sicht.y = ort.m[1]; if (erster) sicht.z = Math.min(sicht.z, 3); ladeLuftbild(); }
-    if (erster) { const f = flaecheBei(ort.m); melde(`${f ? 'Du stehst in Waldort ' + name(f) : 'Du bist außerhalb der Waldorte'}, Genauigkeit etwa ${zahl(genau, 0)} m.`); erster = false; }
+    if (erster) { const f = flaecheBei(ort.m); melde(`${aktiv ? Karten.enthaelt(blattkarte(), ort.m) ? 'Standort gefunden' : 'Du bist außerhalb dieser Karte' : f ? 'Du stehst in Waldort ' + name(f) : 'Du bist außerhalb der Waldorte'}, Genauigkeit etwa ${zahl(genau, 0)} m.`); erster = false; }
     gelaufen();
     zeichne();
   }, f => {
@@ -1004,7 +1255,8 @@ $('b-notiz').onclick = () => neueNotiz(ort ? ort.m : [sicht.x, sicht.y]);
 $('b-liste').onclick = zeigeListe;
 $('b-zeichnen').onclick = zeigeZeichnungen;
 $('b-daten').onclick = zeigeDaten;
-$('blattzu').onclick = blattZu;
+$('b-karten').onclick = zeigeKarten;
+$('blattzu').onclick = () => arbeitet ? melde('Die Karte wird noch geladen.') : blattZu();
 $('suche').onsubmit = e => {
   e.preventDefault();
   const s = $('suchtext').value.toLowerCase().replace(/\s/g, '');
@@ -1036,6 +1288,8 @@ const groesse = new ResizeObserver(() => {
     entwurf = await db('ablage', 'get', 'entwurf') || null;
   } catch { melde('Der Gerätespeicher ist nicht verfügbar. Eingaben gehen beim Schließen verloren.'); }
   try { vorhanden = new Set(await luft('getAllKeys')); } catch {}
+  try { karten = (await Karten.alle()).sort((a, b) => a.name.localeCompare(b.name, 'de', { numeric: true })); aktiv = entwurf ? entwurf.karte || '' : await db('ablage', 'get', 'aktiv') || ''; } catch {}
+  if (!blattkarte()) aktiv = '';
   setzeRevier(r || beispielrevier(...START));
   if (entwurf) { punktWahl = entwurf.punkte.length - 1; zeigeLeiste(); melde('Deine angefangene Zeichnung ist noch da.'); }
   if (breite) zeigeStart();

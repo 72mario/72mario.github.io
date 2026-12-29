@@ -22,7 +22,7 @@
     <input id="suchtext" type="search" placeholder="Waldort suchen, z. B. 3b" aria-label="Waldort suchen" autocomplete="off" autocapitalize="off">
     <button type="submit">Suchen</button>
   </form>
-  <p id="datenstand"></p>
+  <div id="kartenzeile"><p id="datenstand"></p><button id="b-karten" type="button">Karten</button></div>
 </header>
 <main>
   <canvas id="karte" aria-label="Waldortkarte"></canvas>
@@ -58,7 +58,9 @@
   <div id="blattinhalt"></div>
 </section>
 <input id="datei" type="file" class="versteckt" tabindex="-1" aria-hidden="true">
+<input id="pdfdatei" type="file" class="versteckt" tabindex="-1" aria-hidden="true">
 <script src="beispiel.js"></script>
+<script src="karten.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
