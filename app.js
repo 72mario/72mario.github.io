@@ -2,7 +2,7 @@
 {
 const $ = id => document.getElementById(id);
 const START = [49.9, 7.5];
-const FASSUNG = '6 (29.12.2026)';
+const FASSUNG = '6.1 (29.12.2026)';
 const FARBEN = {
   Buche: '#c99a5b', Eiche: '#e3c93f', Fichte: '#5b7fb5', Douglasie: '#a27bb8', Kiefer: '#d98a7a', Lärche: '#e58fb0', Tanne: '#3f9c9c',
   Etablierung: '#d9ecc4', Qualifizierung: '#a5d07f', Dimensionierung: '#5fa84f', Reife: '#2c7a3f', Generationenwechsel: '#b98a4a', Zerfallsphase: '#8d6e52', 'Übriges Laubholz': '#8fbf6a', 'Übriges Nadelholz': '#6f8f8a', Blöße: '#f1efe6'
@@ -1295,5 +1295,9 @@ const groesse = new ResizeObserver(() => {
   if (breite) zeigeStart();
 })();
 groesse.observe(karte);
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+  // PDF-Leser im Hintergrund holen, damit Karten auch ohne Netz geladen werden können
+  if (navigator.serviceWorker.controller) setTimeout(() => ['pdf/pdf.min.mjs', 'pdf/pdf.worker.min.mjs'].forEach(d => fetch(d).catch(() => {})), 3000);
+}
 }
