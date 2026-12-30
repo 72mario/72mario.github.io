@@ -1,6 +1,6 @@
 'use strict';
 // Hält nur die leere App offline bereit. Revierkarte, Polter und Fotos liegen getrennt in der Datenbank des Geräts.
-const STAND = 'holzaufnahme-1';
+const STAND = 'holzaufnahme-3';
 const DATEIEN = ['./', 'index.html', 'app.css', 'karte.js', 'polter-rechnen.js', 'erkennung.js', 'excel.js', 'polter.js', 'manifest.webmanifest'];
 self.addEventListener('install', e => e.waitUntil(caches.open(STAND).then(c => c.addAll(DATEIEN.map(d => new Request(d, { cache: 'reload' }))))));
 self.addEventListener('message', e => { if (e.data === 'laden') self.skipWaiting(); });

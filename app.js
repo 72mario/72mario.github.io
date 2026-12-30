@@ -2,7 +2,7 @@
 {
 const $ = id => document.getElementById(id);
 const START = [49.9, 7.5];
-const FASSUNG = '6.3 (29.12.2026)';
+const FASSUNG = '6.4 (30.12.2026)';
 const FARBEN = {
   Buche: '#c99a5b', Eiche: '#e3c93f', Fichte: '#5b7fb5', Douglasie: '#a27bb8', Kiefer: '#d98a7a', Lärche: '#e58fb0', Tanne: '#3f9c9c',
   Etablierung: '#d9ecc4', Qualifizierung: '#a5d07f', Dimensionierung: '#5fa84f', Reife: '#2c7a3f', Generationenwechsel: '#b98a4a', Zerfallsphase: '#8d6e52', 'Übriges Laubholz': '#8fbf6a', 'Übriges Nadelholz': '#6f8f8a', Blöße: '#f1efe6'
@@ -756,6 +756,7 @@ $('pdfdatei').onchange = async e => {
   const d = e.target.files[0];
   e.target.value = '';
   if (!d || arbeitet) return;
+  if (await istSicherung(d)) return ladeSicherung(d);
   arbeitet = true;
   const text = bau('p', 'Die Datei wird gelesen …'), balken = bau('progress');
   blatt('Karte laden', text, balken, bau('p', 'Bitte die App offen lassen. Das dauert je nach Handy bis zu einer Minute.', 'leise'));
@@ -902,6 +903,7 @@ function zeigeDaten() {
     const w = knopf('Revierdaten vom Gerät löschen', () => { if (!sicher) { sicher = true; w.textContent = 'Wirklich löschen?'; return; } legeBeispiel(...START); }, 'weg');
     teile.push(reihe(w));
   }
+  teile.push(sicherTeil());
   blatt('Daten', ...teile);
   zeichne();
 }
@@ -947,6 +949,7 @@ $('datei').onchange = async e => {
   e.target.value = '';
   if (!d) return;
   try {
+    if (await istSicherung(d)) return ladeSicherung(d);
     if ((await d.slice(0, 1024).text()).includes('%PDF-')) throw new Error('Das ist eine PDF. Karten lädst du oben unter „Karten“.');
     const neu = pruefe(JSON.parse(await d.text()));
     await db('ablage', 'put', neu, 'revier');
@@ -958,6 +961,77 @@ $('datei').onchange = async e => {
     melde(`${flaechen.length} Waldorte geladen.`);
   } catch (f) { melde(f instanceof SyntaxError ? `„${d.name}“ ist keine Revierdatei. Gesucht ist die Datei mit deinen Revierdaten, sie endet auf .json.` : f.message || 'Laden nicht möglich.'); }
 };
+
+// ---------- Gesamtsicherung: Revierdaten, PDF-Karten, Notizen und Zeichnungen in einer Datei ----------
+// Aufbau: eine kurze Kopfzeile mit den Längen der Teile, dann die Teile. So liegt nie mehr als eine Karte auf einmal im Arbeitsspeicher.
+const SICHERUNG = 'FE mobil Gesamtsicherung';
+const istSicherung = async d => (await d.slice(0, 80).text()).startsWith(`{"art":"${SICHERUNG}"`);
+const inhaltText = (r, k, n, z) => `${r ? `${r} Waldorte` : 'keine Revierdaten'}, ${k} PDF-Karten, ${n} Notizen und Einträge, ${z} Zeichnungen`;
+const inhaltJetzt = () => inhaltText(revier.beispiel ? 0 : flaechen.length, karten.length, notizen.length, zeichnungen.length);
+function sicherTeil() {
+  const d = bau('div');
+  let datei = null;
+  const b = knopf('Gesamtsicherung erstellen', async () => {      // erst vorbereiten, dann teilen: das iPhone verlangt dafür ein eigenes Tippen
+    if (datei) return gib(datei);
+    if (entwurf) return melde('Bitte zuerst die Zeichnung abschließen.');
+    if (arbeitet) return melde('Es wird gerade eine Karte geladen.');
+    arbeitet = true; b.disabled = true;
+    try {
+      const teile = [new Blob([JSON.stringify({ revier: revier.beispiel ? null : revier, notizen, zeichnungen, karten: karten.length })])];
+      for (const k of karten) { b.textContent = `Karte ${teile.length} von ${karten.length} …`; teile.push(await Karten.alsDatei(k, [], [])); }
+      datei = new File([JSON.stringify({ art: SICHERUNG, fassung: 1, laengen: teile.map(t => t.size) }) + '\n', ...teile], `FE-mobil-Gesamtsicherung_${tag()}.json`, { type: 'application/json' });
+      b.textContent = `Fertig (${zahl(datei.size / 1e6)} MB), jetzt speichern`;
+    } catch (e) { b.textContent = 'Gesamtsicherung erstellen'; melde(e.message || 'Sichern nicht möglich.'); }
+    arbeitet = false; b.disabled = false;
+  });
+  d.append(bau('h2', 'Alles sichern'), bau('p', `Auf diesem Gerät: ${inhaltJetzt()}.`), bau('p', 'Alles zusammen in einer Datei, zum Beispiel für ein neues App-Symbol oder ein neues Handy. Mit „In Dateien sichern“ ablegen und nicht weitergeben. Das Luftbild ist nicht enthalten, es wird neu geladen.', 'leise'),
+    reihe(b, knopf('Gesamtsicherung laden', () => arbeitet ? melde('Bitte kurz warten.') : $('sicherungsdatei').click())));
+  return d;
+}
+$('sicherungsdatei').onchange = async e => {
+  const d = e.target.files[0];
+  e.target.value = '';
+  if (!d) return;
+  if (await istSicherung(d)) return ladeSicherung(d);
+  melde('Das ist keine Gesamtsicherung aus FE mobil.');
+};
+// Es wird nur ergänzt. Was auf dem Gerät schon da ist, bleibt; bei gleichem Eintrag gewinnt der neuere.
+async function ladeSicherung(d) {
+  if (arbeitet) return melde('Bitte kurz warten.');
+  if (entwurf) return melde('Bitte zuerst die Zeichnung abschließen.');
+  arbeitet = true;
+  const text = bau('p', 'Die Sicherung wird gelesen …');
+  blatt('Gesamtsicherung laden', text, bau('p', 'Bitte die App offen lassen.', 'leise'));
+  const fertig = (titel, ...zeilen) => blatt(titel, ...zeilen.map(z => bau('p', z)), reihe(knopf('Zur Karte', blattZu)));
+  let begonnen = false;
+  try {
+    const kopf = (await d.slice(0, 20000).text()).split('\n')[0], laengen = JSON.parse(kopf).laengen, kaputt = () => new Error('Die Sicherung ist unvollständig oder beschädigt.');
+    if (!Array.isArray(laengen) || !laengen.every(n => Number.isInteger(n) && n > 0) || kopf.length + 1 + laengen.reduce((a, n) => a + n, 0) !== d.size) throw kaputt();
+    let ab = kopf.length + 1;
+    const teil = async i => { const a = ab + laengen.slice(0, i).reduce((x, n) => x + n, 0); return JSON.parse(await d.slice(a, a + laengen[i]).text()); };
+    const s = await teil(0), stelle = c => Array.isArray(c) && Number.isFinite(c[0]) && Number.isFinite(c[1]) && Math.abs(c[0]) <= 180 && Math.abs(c[1]) <= 85, kennung = i => typeof i === 'string' && i.length > 0 && i.length < 60;
+    if (s.karten !== laengen.length - 1 || !Array.isArray(s.notizen) || !Array.isArray(s.zeichnungen) || !s.notizen.every(n => n && kennung(n.id) && stelle([n.lon, n.lat])) || !s.zeichnungen.every(z => z && kennung(z.id) && ['flaeche', 'linie'].includes(z.art) && Array.isArray(z.punkte) && z.punkte.length > 1 && z.punkte.every(stelle))) throw kaputt();
+    const neuesRevier = s.revier ? pruefe(s.revier) : null;
+    begonnen = true;
+    for (let i = 1; i < laengen.length; i++) {
+      text.textContent = `Karte ${i} von ${laengen.length - 1} wird geladen …`;
+      const k = await teil(i);
+      if (karten.some(a => a.id === k.karte?.id)) continue;
+      karten = [...karten, await Karten.ausDatei(k)].sort((a, b) => a.name.localeCompare(b.name, 'de', { numeric: true }));
+    }
+    const neuer = (a, b) => !b || (a.geaendert || a.zeit || 0) > (b.geaendert || b.zeit || 0);
+    for (const n of s.notizen) if (neuer(n, notizen.find(a => a.id === n.id))) { await db('notizen', 'put', n); notizen = [...notizen.filter(a => a.id !== n.id), n]; }
+    const z = [...zeichnungen];
+    for (const a of s.zeichnungen) { const i = z.findIndex(b => b.id === a.id); if (i < 0) z.push(a); else if (neuer(a, z[i])) z[i] = a; }
+    await merkeZeichnungen(z); zeichnungen = z;
+    if (neuesRevier && revier.beispiel) { await db('ablage', 'put', neuesRevier, 'revier'); if (aktiv) await waehle(''); setzeRevier(neuesRevier); }
+    navigator.storage?.persist?.();
+    kopfzeile(); zeigeAlles();
+    fertig('Sicherung geladen', `In der Sicherung: ${inhaltText(neuesRevier ? neuesRevier.features.length : 0, s.karten, s.notizen.length, s.zeichnungen.length)}.`, `Jetzt auf diesem Gerät: ${inhaltJetzt()}.`);
+  } catch (f) {
+    fertig('Sicherung nicht geladen', f instanceof SyntaxError ? 'Die Datei ist beschädigt.' : f.message || 'Laden nicht möglich.', begonnen ? 'Ein Teil kann schon übernommen sein. Du kannst die Sicherung gefahrlos noch einmal laden.' : 'Es wurde nichts geändert.');
+  } finally { arbeitet = false; }
+}
 
 // ---------- Messen (WGS84-Ellipsoid, waagerecht) ----------
 const RAD = Math.PI / 180, E2 = 0.00669437999014;

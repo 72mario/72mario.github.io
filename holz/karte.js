@@ -4,7 +4,7 @@ const App = {};
 {
 const $ = id => document.getElementById(id);
 const START = [49.9, 7.5];
-const FASSUNG = '1 (30.12.2026)';
+const FASSUNG = '3 (30.12.2026)';
 const zahl = (n, st = 1) => Number.isFinite(+n) ? (+n).toLocaleString('de-DE', { maximumFractionDigits: st }) : '–';
 
 // ---------- Speicher auf dem Gerät (eigene Datenbank, unabhängig von FE mobil) ----------

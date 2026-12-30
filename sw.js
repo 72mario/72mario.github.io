@@ -1,6 +1,6 @@
 'use strict';
 // Hält nur die leere App offline bereit. Revierdaten, Karten und Notizen liegen getrennt in der Datenbank des Geräts.
-const NUMMER = '6.3', STAND = 'fe-mobil-' + NUMMER;
+const NUMMER = '6.4', STAND = 'fe-mobil-' + NUMMER;
 const DATEIEN = ['./', 'index.html', 'app.css', 'app.js', 'karten.js', 'beispiel.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 // Die Nummer in der Adresse umgeht Zwischenspeicher. Liefert der Server noch eine alte app.js, bricht die Einrichtung ab und läuft beim nächsten Öffnen neu.
 async function hole(c, d) {

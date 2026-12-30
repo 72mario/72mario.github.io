@@ -17,6 +17,16 @@ const Holz = (() => {
   const KLASSEN = [[0, '0b'], [10, '1a'], [15, '1b1'], [17, '1b2'], [20, '2a'], [25, '2b'], [30, '3a'], [35, '3b'], [40, '4a'], [45, '4b'], [50, '5a'], [55, '5b'], [60, '6'], [70, '7'], [80, '8']];
   const rund = (x, st = 2) => Math.round((x + Number.EPSILON) * 10 ** st + 1e-7) / 10 ** st;
   const ab = (x, st = 0) => Math.floor(x * 10 ** st + 1e-7) / 10 ** st;
+  // Gekluppt wird auf ganze cm abgerundet, im Mittel fehlt also ein halber cm. Werte mit Nachkommastelle gelten wie eingegeben.
+  const echt = d => Number.isInteger(d) ? d + 0.5 : d;
+  const VERJUENGUNG = 1;                                     // Annahme: 1 cm Durchmesser je m Länge
+  // Stirnflächen beider Enden streuen stärker als die Mittendurchmesser: das dicke Ende liegt darüber, das dünne darunter. Diese Spreizung wird herausgerechnet.
+  function mitten(l, laenge) {
+    const n = l.length, m = l.reduce((a, b) => a + b, 0) / n, v = l.reduce((a, b) => a + (b - m) ** 2, 0) / n, w = (laenge / 2 * VERJUENGUNG) ** 2;
+    if (n < 20 || !(v > 0)) return l;
+    const k = Math.sqrt(Math.max(0.25, 1 - w / v));
+    return l.map(d => m + (d - m) * k);
+  }
   const summe = l => l.reduce((a, b) => a + b, 0);
 
   const klasse = d => KLASSEN.reduce((a, k) => d >= k[0] ? k[1] : a, '0b');
@@ -100,7 +110,7 @@ const Holz = (() => {
     const n = summe(e.map(x => x.n));
     if (!n || !(p.laenge > 0)) return null;
     const mittelFm = summe(e.map(x => x.fm * x.n)) / n, fm = rund(mittelFm * stueck);
-    return { gemessen: n, stueck, mittelD: summe(e.map(x => x.oR * x.n)) / n, mittelFm, fm, klassen: verteilung(e, fm, stueck) };
+    return { gemessen: n, stueck, mittelD: summe(e.map(x => x.oR * x.n)) / n, mittelR: summe(e.map(x => x.d * x.n)) / n, mittelFm, fm, klassen: verteilung(e, fm, stueck) };
   }
   const mindest = n => n <= 500 ? Math.max(50, Math.ceil(n * 0.25)) : n <= 1500 ? Math.max(125, Math.ceil(n * 0.2)) : Math.max(300, Math.ceil(n * 0.15));
   // Stichprobe, HVA 2.2.1 (M) und 2.2.2 (F)
@@ -145,7 +155,7 @@ const Holz = (() => {
     }
     if (e.art === 'scheiben') {
       // Nachgemessene Stirnflächen als Maßstab. Bei schräger Aufnahme wächst der Maßstab quer durchs Bild, das wird ab 4 gut verteilten Stirnflächen ausgeglichen.
-      const l = (stuecke || []).filter(s => s.soll > 0 && s.r > 0).map(s => [s.x - 0.5, (s.soll / 200 / s.r) ** (-2 / 3)]);
+      const l = (stuecke || []).filter(s => s.soll > 0 && s.r > 0).map(s => [s.x - 0.5, (echt(s.soll) / 200 / s.r) ** (-2 / 3)]);
       if (l.length < 2) return null;
       const n = l.length, mx = summe(l.map(a => a[0])) / n, my = summe(l.map(a => a[1])) / n, sxx = summe(l.map(a => (a[0] - mx) ** 2));
       let b = 0;
@@ -170,7 +180,7 @@ const Holz = (() => {
   function pruefeScheiben(f) {
     const m = f.eich?.art === 'scheiben' && masstab(f);
     if (!m) return null;
-    const l = f.stuecke.filter(s => s.soll > 0).map(s => ({ s, v: s.soll / durchmesser(s, m) })).sort((a, b) => a.v - b.v), mitte = l[l.length >> 1].v;
+    const l = f.stuecke.filter(s => s.soll > 0).map(s => ({ s, v: echt(s.soll) / durchmesser(s, m) })).sort((a, b) => a.v - b.v), mitte = l[l.length >> 1].v;
     if (l[l.length - 1].v / l[0].v < 1.15) return null;
     if (l.length < 3) return `Die nachgemessenen Durchmesser ${l.map(x => x.s.soll).join(' und ')} cm passen nicht zusammen. Tippfehler, falscher Kreis oder schräg fotografiert?`;
     return `Die Stirnfläche mit ${String(l.reduce((a, x) => Math.abs(x.v / mitte - 1) > Math.abs(a.v / mitte - 1) ? x : a).s.soll).replace('.', ',')} cm passt nicht zu den anderen. Tippfehler, falscher Kreis oder schräg fotografiert?${l.length < 4 ? ' Schräge Fotos gleicht die App ab 4 gekluppten Stirnflächen aus.' : ''}`;
@@ -237,14 +247,16 @@ const Holz = (() => {
     if (p.stueck && gezaehlt && p.stueck !== gezaehlt) hinweise.push(`Von Hand gezählt ${p.stueck}, im Foto markiert ${gezaehlt}. Gerechnet wird mit der Handzählung.`);
     // Nachgemessene Stirnflächen berichtigen Maßstab und Kreisrand für alle Kreise des Polters
     const alle = [...v.stuecke, ...h.stuecke], k = alle.filter(s => s.soll).length, kontrolle = alle.filter(s => s.soll && !s.eigen);   // bei „scheiben“ stecken sie schon im Maßstab
-    const berichtigung = kontrolle.length >= 3 ? summe(kontrolle.map(s => s.soll)) / summe(kontrolle.map(s => s.d)) : 1;
+    const berichtigung = kontrolle.length >= 3 ? summe(kontrolle.map(s => echt(s.soll))) / summe(kontrolle.map(s => s.d)) : 1;
     if (Math.abs(berichtigung - 1) > 0.08) hinweise.push(`Die Nachmessung weicht um ${Math.round(Math.abs(berichtigung - 1) * 100)} % vom Foto ab. Bitte Maßstab und Lattenabstand prüfen.`);
-    const l = alle.filter(s => !s.erd).map(s => [Math.floor(s.d * (s.eigen ? 1 : berichtigung) + 1e-7), 1]), r = ausDurchmessern(p, l, stueck);
+    const roh = alle.filter(s => !s.erd).map(s => s.d * (s.eigen ? 1 : berichtigung)), beidseits = v.stuecke.length > 0 && h.stuecke.length > 0;
+    const l = (beidseits && p.laenge > 0 ? mitten(roh, p.laenge) : roh).map(d => [Math.floor(d + 1e-7), 1]), r = ausDurchmessern(p, l, stueck);
     if (!r) return { fertig: false, hinweise: [...hinweise, p.laenge > 0 ? 'Noch keine Durchmesser aus dem Foto.' : 'Bestelllänge fehlt.'], gezaehlt, stueck };
     if (!v.stuecke.length || !h.stuecke.length) hinweise.push('Nur eine Seite: Liegen dort vor allem dicke oder dünne Enden, sind die Festmeter um 10 bis 20 % falsch. Bitte auch die andere Seite fotografieren.');
     if (v.strecke || h.strecke) hinweise.push('Maßstab aus einer Strecke: Bitte gerade von vorn fotografieren, Schrägaufnahmen werden nicht ausgeglichen.');
     hinweise.push(...new Set([...v.unstimmig, ...h.unstimmig]));
     if (v.fest || h.fest) hinweise.push('Maßstab aus dem Abstand: 10 cm Fehler auf 5 m sind 2 % beim Durchmesser und rund 4 % bei Fläche und Festmetern. Bei mehreren Fotos kein Stück doppelt erfassen.');
+    if (p.rinde === 'maRa' && !(p.rindeCm > 0)) hinweise.push('Eigener Rindenabzug gewählt, aber kein Wert eingetragen.');
     if (mischung(p.holz).length > 1) hinweise.push('Mehrere Holzarten: Der Rindenabzug wird nach der ersten gerechnet.');
     // Erwarteter Fehler der Festmeter (95 von 100 Poltern) aus einer Modellrechnung, noch nicht an Referenzpoltern geprüft
     const beide = v.stuecke.length > 0 && h.stuecke.length > 0, fehler = v.unstimmig.length + h.unstimmig.length || v.strecke || h.strecke || v.fest || h.fest || v.fehlt + h.fehlt || Math.abs(berichtigung - 1) > 0.08 ? null : !beide ? 0.2 : alle.some(s => s.eigen) ? (k >= 16 ? 0.05 : k >= 10 ? 0.07 : k >= 6 ? 0.09 : k >= 4 ? 0.11 : null) : k >= 10 ? 0.05 : k >= 5 ? 0.07 : 0.1;
