@@ -145,9 +145,74 @@ const Holz = (() => {
     return m.map((z, i) => z[n] / z[i]);
   }
   // Abbildung vom Foto (0…1 der Bildbreite) in Meter auf der Polterfront; x nach rechts, y nach oben
+  // Maßstab aus der gemessenen Polterlänge. Punkte je Foto: a, b = Enden der Strecke; r1, r2 = zwei Stücke am rechten Rand, die im nächsten Foto l1, l2 heißen.
+  const stellen = (i, n) => [...(i ? ['l1', 'l2'] : ['a']), ...(i < n - 1 ? ['r1', 'r2'] : ['b'])];
+  const mal = (a, b) => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]], minus = (a, b) => [a[0] - b[0], a[1] - b[1]], betrag = a => Math.hypot(a[0], a[1]);
+  const durch = (a, b) => { const n = b[0] ** 2 + b[1] ** 2; return [(a[0] * b[0] + a[1] * b[1]) / n, (a[1] * b[0] - a[0] * b[1]) / n]; };
+  const lege = (t, q) => { const z = mal(t, q); return [z[0] + t[2], z[1] + t[3]]; };   // drehen, vergrößern, verschieben
+  const legen = (a, z, w) => { const m = mal(a, z); return [a[0], a[1], w[0] - m[0], w[1] - m[1]]; };
+  const oben = q => [q[0], -q[1]], mittel = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+  // Zwei Fotos aneinanderlegen: erst über die zwei angetippten Stücke, dann über alle Stücke, die in beiden Fotos markiert sind
+  function uebergang(f, g) {
+    const p = f.eich.pkt, q = g.eich.pkt, r1 = oben(p.r1), r2 = oben(p.r2), l1 = oben(q.l1), l2 = oben(q.l2);
+    if (betrag(minus(l2, l1)) < 0.01 || betrag(minus(r2, r1)) < 0.01) return null;
+    let t = legen(durch(minus(r2, r1), minus(l2, l1)), mittel(l1, l2), mittel(r1, r2));
+    const anfang = t, A = f.stuecke.map(s => ({ z: oben([s.x, s.y]), r: s.r })), B = g.stuecke.map(s => ({ z: oben([s.x, s.y]), r: s.r }));
+    const paare = (weit, dick) => { const k = betrag(t), l = []; for (const b of B) { const w = lege(t, b.z); let best = null, d0 = weit * b.r * k; for (const a of A) { const d = betrag(minus(a.z, w)); if (d < d0 && Math.abs(Math.log(a.r / b.r / k)) < dick) { d0 = d; best = a; } } if (best) l.push([best.z, b.z]); } return l; };
+    for (let lauf = 0; lauf < 8; lauf++) {
+      const l = paare(0.6, 0.3);
+      if (l.length < 6) break;
+      const m = i => [summe(l.map(x => x[i][0])) / l.length, summe(l.map(x => x[i][1])) / l.length], w0 = m(0), z0 = m(1);
+      let o = [0, 0], u = 0;
+      for (const [w, z] of l) { const a = minus(w, w0), b = minus(z, z0), c = mal(a, [b[0], -b[1]]); o = [o[0] + c[0], o[1] + c[1]]; u += b[0] ** 2 + b[1] ** 2; }
+      if (!(u > 0)) break;
+      const neu = legen([o[0] / u, o[1] / u], z0, w0), k = betrag(neu) / betrag(anfang);
+      if (k < 0.8 || k > 1.25) break;
+      t = neu;
+    }
+    // Wie viele Stücke im gemeinsamen Streifen finden sich in beiden Fotos wieder?
+    const k = betrag(t), im = (z, r, e) => z[0] > r && z[0] < 1 - r && -z[1] > r && -z[1] < (e.hoehe || 1) - r, um = legen(durch([1, 0], t), [t[2], t[3]], [0, 0]);
+    const da = paare(0.4, 0.14).length, soll = Math.min(A.length, B.length) < 5 ? 0 : Math.min(B.filter(b => im(lege(t, b.z), b.r * k, f.eich)).length, A.filter(a => im(lege(um, a.z), a.r / k, g.eich)).length);
+    const naht = mittel(l1, l2), ziel = lege(t, naht);
+    // Der Größenunterschied im Streifen kommt teils vom Abstand, teils von schräger Aufnahme. Nur die Hälfte wird übernommen, sonst schaukelt er sich über viele Fotos auf.
+    const s = k ** -0.5;
+    return { t: legen([t[0] * s, t[1] * s], naht, ziel), da, soll, schief: k < 0.67 || k > 1.5 || Math.abs(Math.atan2(t[1], t[0])) > 0.21, naht };
+  }
+  function kette(fotos, laenge) {
+    const l = fotos.filter(f => f.eich?.art === 'front'), n = l.length;
+    for (const f of l) { f.eich.bild = f.eich.naht = f.eich.treff = null; f.eich.schief = false; }
+    if (!n || l.some((f, i) => stellen(i, n).some(k => !f.eich.pkt?.[k]))) return;
+    const t = [[1, 0, 0, 0]], naht = [];
+    for (let i = 1; i < n; i++) {
+      const u = uebergang(l[i - 1], l[i]);
+      if (!u) return;
+      const a = mal(t[i - 1], u.t), b = lege(t[i - 1], [u.t[2], u.t[3]]);
+      t.push([a[0], a[1], b[0], b[1]]); naht.push(lege(t[i], u.naht));
+      l[i].eich.treff = [u.da, u.soll]; l[i].eich.schief = u.schief;
+    }
+    const A = lege(t[0], oben(l[0].eich.pkt.a)), d = minus(lege(t[n - 1], oben(l[n - 1].eich.pkt.b)), A), e = betrag(d);
+    if (!(laenge > 0) || e < 0.05) return;
+    const g = [laenge * d[0] / e / e, -laenge * d[1] / e / e], welt = legen(g, A, [0, 0]), x = naht.map(z => lege(welt, z)[0]);
+    l.forEach((f, i) => { const a = mal(welt, t[i]), b = lege(welt, [t[i][2], t[i][3]]); f.eich.bild = [a[0], a[1], b[0], b[1]]; f.eich.naht = [i ? x[i - 1] : null, i < n - 1 ? x[i] : null]; });
+  }
+  // Dieselbe Strecke gilt hinten, solange dort keine eigene Länge eingetragen ist. Beim Raummaß dient ersatzweise die Poltergesamtlänge.
+  const frontLaenge = (p, s) => p.front?.[s] || p.front?.v || (p.art === 'raum' && (p[s === 'v' ? 'vorne' : 'hinten'].lab || p.vorne.lab)) || null;
+  function ordne(p) { for (const s of ['v', 'h']) kette(p.fotos[s], frontLaenge(p, s)); }
+  function pruefeKette(fotos) {
+    const l = fotos.filter(f => f.eich?.art === 'front' && f.eich.bild), h = [];
+    l.forEach((f, i) => {
+      if (!i) return;
+      const [da, soll] = f.eich.treff || [0, 0], w = `Foto ${i} und ${i + 1}`;
+      if (soll >= 5 && da < 0.6 * soll) h.push({ schwer: true, text: `${w} passen am Übergang nicht zusammen: nur ${da} von ${soll} Stücken in beiden wiedergefunden. Wahrscheinlich ist ein falsches Stück angetippt. Dann sind Stücke doppelt gezählt oder fehlen.` });
+      else if (f.eich.schief) h.push({ schwer: true, text: `${w} sind sehr verschieden groß oder verdreht. Bitte die Übergangspunkte prüfen.` });
+      else if (soll < 5) h.push({ schwer: false, text: `Der Übergang von ${w} ließ sich nicht prüfen, zu wenige Stücke sind in beiden Fotos markiert.` });
+    });
+    return h;
+  }
   const masstab = f => abbildung(f.eich, f.stuecke || []);
   function abbildung(e, stuecke) {
     const q = e.punkte;
+    if (e.art === 'front') { const t = e.bild; return t ? (x, y) => lege(t, [x, -y]) : null; }
     if (e.art === 'abstand') {                                 // fester Abstand: k = Meter der langen Bildseite je Meter Abstand, einmal je Handy bestimmt
       if (!(e.weg > 0) || !(e.k > 0) || !(e.seite > 0)) return null;
       const m = e.weg * e.k / e.seite;
@@ -202,27 +267,29 @@ const Holz = (() => {
   }
   // Mehrere Fotos einer Seite schließen an den Latten aneinander an (von links nach rechts)
   function fotoSeite(fotos) {
-    let flaeche = 0, laenge = 0, stuecke = [], fehlt = 0, ohneKontur = 0, strecke = false, fest = false;
+    let flaeche = 0, laenge = 0, stuecke = [], fehlt = 0, ohneKontur = 0, strecke = false, fest = false, front = false;
     fotos.forEach((f, i) => {
       const m = f.eich && masstab(f);
       if (!m) { fehlt++; return; }
       if (f.eich.art === 'strecke') strecke = true;
       if (f.eich.art === 'abstand') fest = true;
-      const naht = f.eich.art === 'latten' || f.eich.art === 'strecke', links = naht && i > 0, rechts = naht && i < fotos.length - 1;
+      const ist = f.eich.art === 'front', naht = f.eich.art === 'latten' || f.eich.art === 'strecke', links = ist ? f.eich.naht[0] != null : naht && i > 0, rechts = ist ? f.eich.naht[1] != null : naht && i < fotos.length - 1, von = ist ? f.eich.naht[0] : 0, bis = ist ? f.eich.naht[1] : f.eich.abstand, vorher = stuecke.slice();
+      if (ist) front = true;
       if (f.kontur?.length > 2) {
         let k = f.kontur.map(c => m(...c));
-        if (links) k = schneide(k, 0, true);
-        if (rechts) k = schneide(k, f.eich.abstand, false);
+        if (links) k = schneide(k, von, true);
+        if (rechts) k = schneide(k, bis, false);
         flaeche += inhalt(k);
         if (k.length) laenge += Math.max(...k.map(c => c[0])) - Math.min(...k.map(c => c[0]));
       } else ohneKontur++;
       for (const s of f.stuecke || []) {
-        const [x] = m(s.x, s.y);
-        if ((links && x < 0) || (rechts && x >= f.eich.abstand)) continue;
-        stuecke.push({ d: durchmesser(s, m), erd: !!s.erd, soll: s.soll > 0 ? s.soll : null, eigen: f.eich.art === 'scheiben' });
+        const [x, y] = m(s.x, s.y), d = durchmesser(s, m);
+        if (ist && links) { if (x < von - d / 200 || vorher.some(a => Math.hypot(a.x - x, a.y - y) < 0.3 * (a.d + d) / 100)) continue; } else if (links && x < von) continue;
+        if (rechts && x >= bis) continue;
+        stuecke.push({ x, y, d, erd: !!s.erd, soll: s.soll > 0 ? s.soll : null, eigen: f.eich.art === 'scheiben' });
       }
     });
-    return { flaeche, laenge, stuecke, fehlt, ohneKontur, strecke, fest, unstimmig: fotos.map(pruefeScheiben).filter(Boolean) };
+    return { flaeche, laenge, stuecke, fehlt, ohneKontur, strecke, fest, front, unstimmig: [...fotos.map(pruefeScheiben).filter(Boolean), ...pruefeKette(fotos).filter(x => x.schwer).map(x => x.text)], offen: pruefeKette(fotos).filter(x => !x.schwer).map(x => x.text) };
   }
   function fotoRaum(p) {
     const v = fotoSeite(p.fotos.v), h = fotoSeite(p.fotos.h), hinweise = [];
@@ -235,6 +302,7 @@ const Holz = (() => {
     if (v.strecke || h.strecke) hinweise.push('Maßstab aus einer Strecke: Bitte gerade von vorn fotografieren, Schrägaufnahmen werden nicht ausgeglichen.');
     hinweise.push(...new Set([...v.unstimmig, ...h.unstimmig]));
     if (v.fest || h.fest) hinweise.push('Maßstab aus dem Abstand: 10 cm Fehler auf 5 m sind 2 % beim Durchmesser und rund 4 % bei Fläche und Festmetern. Bei mehreren Fotos kein Stück doppelt erfassen.');
+    if (v.front || h.front) hinweise.push('Maßstab aus der Polterlänge. Überschlägig ist das Foto-Raummaß auf etwa ± 6 % genau, noch nicht an Poltern geprüft.', ...new Set([...v.offen, ...h.offen]));
     const r = raumAus(p, fertigeSeiten.map(s => s.flaeche));
     return { fertig: r.netto != null, ...r, v, h, hinweise };
   }
@@ -248,20 +316,26 @@ const Holz = (() => {
     // Nachgemessene Stirnflächen berichtigen Maßstab und Kreisrand für alle Kreise des Polters
     const alle = [...v.stuecke, ...h.stuecke], k = alle.filter(s => s.soll).length, kontrolle = alle.filter(s => s.soll && !s.eigen);   // bei „scheiben“ stecken sie schon im Maßstab
     const berichtigung = kontrolle.length >= 3 ? summe(kontrolle.map(s => echt(s.soll))) / summe(kontrolle.map(s => s.d)) : 1;
-    if (Math.abs(berichtigung - 1) > 0.08) hinweise.push(`Die Nachmessung weicht um ${Math.round(Math.abs(berichtigung - 1) * 100)} % vom Foto ab. Bitte Maßstab und Lattenabstand prüfen.`);
+    if (Math.abs(berichtigung - 1) > 0.08) hinweise.push(`Die Nachmessung weicht um ${Math.round(Math.abs(berichtigung - 1) * 100)} % vom Foto ab. Bitte Maßstab, Länge und Kreise prüfen.`);
     const roh = alle.filter(s => !s.erd).map(s => s.d * (s.eigen ? 1 : berichtigung)), beidseits = v.stuecke.length > 0 && h.stuecke.length > 0;
-    const l = (beidseits && p.laenge > 0 ? mitten(roh, p.laenge) : roh).map(d => [Math.floor(d + 1e-7), 1]), r = ausDurchmessern(p, l, stueck);
+    const l = (beidseits && p.laenge > 0 ? mitten(roh, p.laenge) : roh).map(d => [Math.floor(d + 1e-7), 1]);
+    // Die Suche findet den Übergang vom hellen Holz zur dunklen Rinde. Solche Kreise sind schon ohne Rinde. Erst Kluppmaße (mit Rinde) heben alle Kreise auf das Maß mit Rinde.
+    const holzkante = (v.front || h.front) && p.kante !== 'rinde' && p.rinde !== 'ohRa' && !alle.some(s => s.eigen) && kontrolle.length < 3;
+    const r = ausDurchmessern(holzkante ? { ...p, rinde: 'ohRa' } : p, l, stueck);
     if (!r) return { fertig: false, hinweise: [...hinweise, p.laenge > 0 ? 'Noch keine Durchmesser aus dem Foto.' : 'Bestelllänge fehlt.'], gezaehlt, stueck };
     if (!v.stuecke.length || !h.stuecke.length) hinweise.push('Nur eine Seite: Liegen dort vor allem dicke oder dünne Enden, sind die Festmeter um 10 bis 20 % falsch. Bitte auch die andere Seite fotografieren.');
     if (v.strecke || h.strecke) hinweise.push('Maßstab aus einer Strecke: Bitte gerade von vorn fotografieren, Schrägaufnahmen werden nicht ausgeglichen.');
     hinweise.push(...new Set([...v.unstimmig, ...h.unstimmig]));
     if (v.fest || h.fest) hinweise.push('Maßstab aus dem Abstand: 10 cm Fehler auf 5 m sind 2 % beim Durchmesser und rund 4 % bei Fläche und Festmetern. Bei mehreren Fotos kein Stück doppelt erfassen.');
+    const front = v.front || h.front;
+    if (front) hinweise.push(...new Set([...v.offen, ...h.offen]));
     if (p.rinde === 'maRa' && !(p.rindeCm > 0)) hinweise.push('Eigener Rindenabzug gewählt, aber kein Wert eingetragen.');
     if (mischung(p.holz).length > 1) hinweise.push('Mehrere Holzarten: Der Rindenabzug wird nach der ersten gerechnet.');
     // Erwarteter Fehler der Festmeter (95 von 100 Poltern) aus einer Modellrechnung, noch nicht an Referenzpoltern geprüft
-    const beide = v.stuecke.length > 0 && h.stuecke.length > 0, fehler = v.unstimmig.length + h.unstimmig.length || v.strecke || h.strecke || v.fest || h.fest || v.fehlt + h.fehlt || Math.abs(berichtigung - 1) > 0.08 ? null : !beide ? 0.2 : alle.some(s => s.eigen) ? (k >= 16 ? 0.05 : k >= 10 ? 0.07 : k >= 6 ? 0.09 : k >= 4 ? 0.11 : null) : k >= 10 ? 0.05 : k >= 5 ? 0.07 : 0.1;
-    if (k < 10) hinweise.push('Genauer wird es, wenn du insgesamt etwa 10 Stirnflächen nachmisst, je Seite 5 und links wie rechts verteilt, und beim Kreis einträgst.');
-    return { fertig: true, ...r, gezaehlt, kontrolle: k, berichtigung, fehler, hinweise };
+    const beide = v.stuecke.length > 0 && h.stuecke.length > 0, fehler = v.unstimmig.length + h.unstimmig.length || v.strecke || h.strecke || v.fest || h.fest || v.fehlt + h.fehlt || Math.abs(berichtigung - 1) > 0.08 ? null : !beide ? 0.2 : front ? (k >= 6 ? 0.08 : k >= 3 ? 0.1 : 0.12) : alle.some(s => s.eigen) ? (k >= 16 ? 0.05 : k >= 10 ? 0.07 : k >= 6 ? 0.09 : k >= 4 ? 0.11 : null) : k >= 10 ? 0.05 : k >= 5 ? 0.07 : 0.1;
+    if (front && k < 3) hinweise.push(`Zoome in ein Foto und prüfe, ob die Kreise ${holzkante ? 'auf der Holzkante liegen, also ohne Rinde' : 'die Rinde einschließen'}. 2 % daneben sind 4 % bei den Festmetern. Ab 3 gekluppten Stirnflächen berichtigt die App das selbst, nötig ist es nicht.`);
+    if (!front && k < 10) hinweise.push('Genauer wird es, wenn du insgesamt etwa 10 Stirnflächen nachmisst, je Seite 5 und links wie rechts verteilt, und beim Kreis einträgst.');
+    return { fertig: true, ...r, holzkante, gezaehlt, kontrolle: k, berichtigung, fehler, hinweise };
   }
-  return { masstab, pruefeScheiben, durchmesser, ARTEN, KLASSEN, klasse, abzug, faktor, sektionSoll, teilung, raum, einzeln, stichprobe, abbildung, fotoSeite, fotoRaum, fotoStamm, inhalt, mindest, rund };
+  return { stellen, ordne, frontLaenge, pruefeKette, masstab, pruefeScheiben, durchmesser, ARTEN, KLASSEN, klasse, abzug, faktor, sektionSoll, teilung, raum, einzeln, stichprobe, abbildung, fotoSeite, fotoRaum, fotoStamm, inhalt, mindest, rund };
 })();

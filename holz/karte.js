@@ -4,7 +4,7 @@ const App = {};
 {
 const $ = id => document.getElementById(id);
 const START = [49.9, 7.5];
-const FASSUNG = '3 (30.12.2026)';
+const FASSUNG = '4 (31.12.2026)';
 const zahl = (n, st = 1) => Number.isFinite(+n) ? (+n).toLocaleString('de-DE', { maximumFractionDigits: st }) : '–';
 
 // ---------- Speicher auf dem Gerät (eigene Datenbank, unabhängig von FE mobil) ----------
@@ -331,7 +331,7 @@ function zeigeDaten() {
     }, 'weg');
     teile.push(reihe(w));
   }
-  teile.push(bau('h2', 'App'), bau('p', `Fassung ${FASSUNG}`), bau('p', 'Lösche das Symbol nicht vom Bildschirm, solange Polter darin sind. Sonst sind sie weg.', 'leise'));
+  teile.push(bau('h2', 'App'), bau('p', `Fassung ${FASSUNG}`), bau('p', 'Lösche das Symbol nicht vom Bildschirm, solange Polter darin sind, die nicht gesichert sind. Sonst sind sie weg.', 'leise'), App.polter.sicherTeil());
   blatt('Daten', ...teile);
   zeichne();
 }
@@ -440,5 +440,5 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---------- Anschluss für polter.js ----------
-Object.assign(App, { $, bau, knopf, reihe, eingabe, blatt, blattZu, melde, zahl, db, geo, merc, gib, tag, zeichne, zeigeBox, flaecheBei, name, aufSchirm, schrift, sicht, standortAn, FASSUNG, ort: () => ort, folgeNicht: () => { folgen = false; } });
+Object.assign(App, { $, bau, knopf, reihe, eingabe, blatt, blattZu, melde, zahl, db, geo, merc, gib, tag, zeichne, zeigeBox, flaecheBei, name, aufSchirm, schrift, sicht, standortAn, FASSUNG, ort: () => ort, revier: () => revier, nimmRevier: async d => { const neu = schlank(pruefe(d)); await db('ablage', 'put', neu, 'revier'); setzeRevier(neu); }, folgeNicht: () => { folgen = false; } });
 }

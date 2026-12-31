@@ -19,7 +19,7 @@ async function sichere() {
   clearTimeout(uhr); uhr = null;
   try { await db('ablage', 'put', polter, 'polter'); } catch { melde('Speichern nicht möglich. Bitte Speicherplatz prüfen.'); }
 }
-function geaendert(p) { if (p === frisch) frisch = null; p.geaendert = Date.now(); p.gesendet = null; if (!uhr) uhr = setTimeout(sichere, 400); }
+function geaendert(p) { if (p === frisch) frisch = null; p.geaendert = Date.now(); p.gesendet = null; Holz.ordne(p); if (!uhr) uhr = setTimeout(sichere, 400); }
 document.addEventListener('visibilitychange', () => { if (uhr && document.visibilityState === 'hidden') sichere(); });
 
 // ---------- Auswertung ----------
@@ -61,7 +61,7 @@ function beginne(art, stelle) {
   const gleich = polter.filter(p => p.art === art).reduce((a, p) => !a || p.zeit > a.zeit ? p : a, null);
   const p = { id: kennung(), art, nr, los: letzte?.los || '', betrieb: letzte?.betrieb || '', abteilung: '', holz: gleich ? gleich.holz.map(h => ({ ...h })) : [{ art: 'Fi', proz: 100 }], sorte: gleich?.sorte || (art === 'raum' ? 'IS' : 'L'), vs: gleich?.vs || (art === 'raum' ? 'PH' : 'SB'), laenge: gleich?.laenge ?? null,
     lat: null, lon: null, genau: null, lage: '', notiz: '', fotos: { v: [], h: [] }, zeit: Date.now(), geaendert: Date.now(), gesendet: null };
-  if (art === 'raum') Object.assign(p, { ls: null, vorne: { lab: null, ha: [], hb: null }, hinten: { lab: null, ha: [], hb: null }, nurVorne: false, unterlagen: null, faktorHand: gleich?.faktorHand || null });
+  if (art === 'raum') Object.assign(p, { ls: null, vorne: { lab: null, ha: [], hb: null }, hinten: { lab: null, ha: [], hb: null }, nurVorne: false,  unterlagen: null, faktorHand: gleich?.faktorHand || null });
   else Object.assign(p, { verfahren: gleich?.verfahren || 'foto', rinde: 'auRa', rindeCm: null, stueck: null, staemme: [], strich: { v: {}, h: {} } });
   schliesse();
   polter.push(p);
@@ -140,7 +140,7 @@ function zeigePolter(p) {
   teile.push(feld(p.art === 'raum' ? 'Bestelllänge in m (Poltertiefe)' : p.verfahren === 'einzel' ? 'Übliche Länge in m (Vorgabe je Stamm)' : 'Bestelllänge in m', p.laenge, s => { p.laenge = lies(s); neu(); }, 'decimal', 'z. B. 3'));
 
   if (p.art === 'raum') teile.push(...raumTeile(p, neu, nochmal)); else teile.push(...stammTeile(p, neu, nochmal));
-  teile.push(...fotoTeile(p));
+  teile.push(...fotoTeile(p, neu));
 
   const notiz = bau('textarea');
   notiz.value = p.notiz; notiz.oninput = () => { p.notiz = notiz.value; neu(); };
@@ -175,7 +175,7 @@ function maleErgebnis(p, ziel) {
   else if (w.foto?.fertig && !w.hand.fertig) teile.push(bau('p', 'Fotomaß: nur eigene Kontrolle, kein Verkaufs- oder Abrechnungsmaß.', 'warnung'));
   if (p.art === 'stamm' && w.foto?.fertig) teile.push(bau('p', `${w.foto.fehler ? `Erwarteter Fehler der Foto-Festmeter: etwa ± ${zahl(w.foto.fehler * 100, 0)} % (Modellrechnung, noch nicht an Poltern geprüft).` : 'Der Fehler der Foto-Festmeter lässt sich so nicht abschätzen.'}${w.foto.kontrolle >= 3 ? ` ${w.foto.berichtigung === 1 ? `Maßstab aus ${w.foto.kontrolle} gekluppten Stirnflächen.` : `Durchmesser nach ${w.foto.kontrolle} gekluppten Stirnflächen um ${fix((w.foto.berichtigung - 1) * 100, 1)} % berichtigt.`}` : ''}`));
   const q = p.art === 'stamm' && p.verfahren !== 'einzel' && (w.hand.fertig ? w.hand : w.foto?.fertig ? w.foto : null);
-  if (q) teile.push(bau('p', p.rinde === 'ohRa' ? `Ohne Rinde gemessen, kein Abzug. Mittlerer Durchmesser ${fix(q.mittelD, 1)} cm.` : `Rinde ist abgezogen: im Mittel ${fix(q.mittelR, 1)} cm mit und ${fix(q.mittelD, 1)} cm ohne Rinde (${p.rinde === 'maRa' ? 'eigener Abzug' : `${Holz.ARTEN[p.holz[0].art][0]}, HVA Tab. 9`}).`));
+  if (q) teile.push(bau('p', q.holzkante ? `Die Kreise liegen auf der Holzkante, deshalb kein Rindenabzug. Mittlerer Durchmesser ohne Rinde ${fix(q.mittelD, 1)} cm.` : p.rinde === 'ohRa' ? `Ohne Rinde gemessen, kein Abzug. Mittlerer Durchmesser ${fix(q.mittelD, 1)} cm.` : `Rinde ist abgezogen: im Mittel ${fix(q.mittelR, 1)} cm mit und ${fix(q.mittelD, 1)} cm ohne Rinde (${p.rinde === 'maRa' ? 'eigener Abzug' : `${Holz.ARTEN[p.holz[0].art][0]}, HVA Tab. 9`}).`));
   const kl = (w.hand.fertig && w.hand.klassen) || w.foto?.klassen;
   if (kl) teile.push(klassenTafel(kl, w.hand.fertig ? 'Stärkeklassen ohne Rinde' : 'Stärkeklassen ohne Rinde, aus dem Foto'));
   const hin = [...(p.verfahren === 'foto' ? [] : w.hand.hinweise), ...(w.foto?.hinweise || []).map(t => 'Foto: ' + t)];
@@ -285,13 +285,16 @@ function stammTeile(p, neu, nochmal) {
 }
 
 // ---------- Fotos ----------
-function fotoTeile(p) {
-  const teile = [bau('h2', p.art === 'raum' ? 'Kontrolle mit Foto' : 'Stückzahl und Durchmesser aus dem Foto'), bau('p', '' + 'Je Seite 2 bis 3 Stirnflächen mit Rinde kluppen, links, in der Mitte und rechts, und mit Farbe kennzeichnen. Sie sind der Maßstab. Mehr davon macht es genauer.' + ' Aus der Mitte mit Zoom 1× fotografieren, Handy gerade halten.' + (p.art === 'stamm' ? ' Immer beide Seiten fotografieren, denn das Foto zeigt nur Stock- oder Zopfenden und nicht die Stammmitte.' : '') + ' Lange Polter in mehreren Fotos von links nach rechts. ' + 'Jedes Foto braucht eigene gekluppte Stirnflächen, und kein Stück darf doppelt erfasst sein.' + '', 'leise')];
+function fotoTeile(p, neu) {
+  const teile = [bau('h2', p.art === 'raum' ? 'Kontrolle mit Foto' : 'Stückzahl und Durchmesser aus dem Foto'), bau('p', 'Miss vorne einmal mit dem Band die Länge zwischen zwei Stellen, die du im Foto wiedererkennst, am besten vom linken bis zum rechten Ende. Das ist der Maßstab, Kluppen ist freiwillig. Gerade von vorn mit Zoom 1× fotografieren.' + (p.art === 'stamm' ? ' Immer beide Seiten fotografieren, denn das Foto zeigt nur Stock- oder Zopfenden und nicht die Stammmitte.' : '') + ' Lange Polter in mehreren Fotos von links nach rechts: seitlich weitergehen, gleichen Abstand halten und jedes Foto um etwa ein Drittel überlappen lassen. Doppelte Stücke am Übergang rechnet die App heraus.', 'leise')], marken = [];
+  const lang = (t, s, platz) => feld(t, p.front?.[s], w => { p.front = { ...p.front, [s]: lies(w) }; neu(); marken.forEach(f => f()); }, 'decimal', platz);
+  teile.push(paar(lang('Gemessene Länge vorne m', 'v', p.art === 'raum' ? 'wie Gesamtlänge' : 'z. B. 14,80'), lang('hinten m', 'h', 'wie vorne')));
+  if (p.art === 'stamm' && p.rinde !== 'ohRa') teile.push(eingabe('Kreise im Foto liegen auf', wahl({ holz: 'Holzkante, also schon ohne Rinde', rinde: 'Rinde außen, Abzug nach Tabelle' }, p.kante || 'holz', w => { p.kante = w; neu(); })));
   for (const s of ['v', 'h']) {
     const k = bau('div', null, 'fotos'), w = bau('input');
     w.type = 'file'; w.accept = 'image/*'; w.hidden = true;
     w.onchange = () => { const d = w.files[0]; w.value = ''; if (d) nimmFoto(p, s, d); };
-    p.fotos[s].forEach((f, i) => k.append(knopf(`${SEITEN[s]} ${i + 1}${f.eich && Holz.masstab(f) ? '' : ' (Maßstab fehlt)'}`, () => oeffneFoto(p, s, f))));
+    p.fotos[s].forEach((f, i) => { const b = knopf('', () => oeffneFoto(p, s, f)), marke = () => { b.textContent = `${SEITEN[s]} ${i + 1}${f.eich && Holz.masstab(f) ? '' : f.eich?.art === 'front' ? punkteOffen(p, s, f) ? ' (Punkte fehlen)' : Holz.frontLaenge(p, s) ? ' (anderes Foto offen)' : ' (Länge fehlt)' : ' (Maßstab fehlt)'}`; }; marke(); marken.push(marke); k.append(b); });
     k.append(knopf(p.fotos[s].length ? '+ weiteres Foto' : `+ Foto ${SEITEN[s]}`, () => w.click()), w);
     teile.push(k);
   }
@@ -321,7 +324,7 @@ async function nimmFoto(p, s, datei) {
     c.getContext('2d').drawImage(i, 0, 0, c.width, c.height);
     const b = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.88));
     c.width = c.height = 0;
-    const f = { id: kennung(), eich: { art: 'scheiben', punkte: [], abstand: null, latte: 2, weg: null, k: kamera?.k || null, seite: Math.max(i.naturalWidth, i.naturalHeight) / i.naturalWidth, hoehe: i.naturalHeight / i.naturalWidth }, brenn: brennweite(await datei.slice(0, 262144).arrayBuffer()), kontur: [], stuecke: [] };
+    const f = { id: kennung(), eich: { art: p.fotos[s].at(-1)?.eich.art || 'front', pkt: {}, punkte: [], abstand: null, latte: 2, weg: null, k: kamera?.k || null, seite: Math.max(i.naturalWidth, i.naturalHeight) / i.naturalWidth, hoehe: i.naturalHeight / i.naturalWidth }, brenn: brennweite(await datei.slice(0, 262144).arrayBuffer()), kontur: [], stuecke: [] };
     await db('ablage', 'put', await b.arrayBuffer(), 'foto-' + f.id);
     p.fotos[s].push(f); geaendert(p); await sichere();
     oeffneFoto(p, s, f);
@@ -330,9 +333,14 @@ async function nimmFoto(p, s, datei) {
 }
 
 const leinwand = $('f-bild'), st = leinwand.getContext('2d'), finger = new Map();
+const frontFotos = (p, s) => p.fotos[s].filter(f => f.eich?.art === 'front');
+const plaetze = (p, s, f) => { const l = frontFotos(p, s); return Holz.stellen(l.indexOf(f), l.length); };
+const punkteOffen = (p, s, f) => plaetze(p, s, f).filter(k => !f.eich.pkt?.[k]).length;
+const STELLEN = { a: ['A', 'das linke Ende der gemessenen Strecke'], b: ['B', 'das rechte Ende der gemessenen Strecke'], r1: ['1', 'ein auffälliges Stück rechts, das auch im nächsten Foto zu sehen ist'], r2: ['2', 'ein zweites auffälliges Stück rechts, weit weg vom ersten und auch im nächsten Foto zu sehen'], l1: ['1', 'dasselbe Stück wie im kleinen Bild (Punkt 1 im vorigen Foto)'], l2: ['2', 'dasselbe Stück wie im kleinen Bild (Punkt 2 im vorigen Foto)'] };
+const istFront = () => F.f.eich.art === 'front', gesetzt = () => plaetze(F.p, F.s, F.f).filter(k => F.f.eich.pkt[k]), offeneStelle = () => plaetze(F.p, F.s, F.f).find(k => !F.f.eich.pkt[k]);
 let F = null;                                                // geöffnetes Foto: { p, s, f, bild, schritt, x, y, z, wahl, zieh }
 const LATTEN = ['linker Zollstock unten', 'linker Zollstock oben', 'rechter Zollstock oben', 'rechter Zollstock unten'];
-const MASS = { scheiben: 'Gekluppte Stirnflächen', strecke: 'Strecke zwischen zwei Punkten', latten: 'Zwei Zollstöcke', abstand: 'Fester Abstand (Versuch)' };
+const MASS = { front: 'Gemessene Polterlänge', scheiben: 'Gekluppte Stirnflächen', strecke: 'Eigene Strecke je Foto', latten: 'Zwei Zollstöcke', abstand: 'Fester Abstand (Versuch)' };
 async function oeffneFoto(p, s, f) {
   let bild;
   try {
@@ -342,6 +350,12 @@ async function oeffneFoto(p, s, f) {
   F = { p, s, f, bild, b: bild.naturalWidth, h: bild.naturalHeight, schritt: Holz.masstab(f) ? (p.art === 'raum' ? 'umriss' : 'stuecke') : f.eich.art === 'scheiben' && f.stuecke.length ? 'stuecke' : 'mass', wahl: -1, zieh: null };
   $('foto').hidden = false;
   passeEin(); leiste();
+  const l = frontFotos(p, s), v = l[l.indexOf(f) - 1];         // voriges Foto als kleines Bild für die Übergangspunkte
+  if (f.eich.art === 'front' && v) try {
+    const adr = URL.createObjectURL(new Blob([await db('ablage', 'get', 'foto-' + v.id)], { type: 'image/jpeg' })), b = new Image();
+    b.src = adr; await b.decode(); setTimeout(() => URL.revokeObjectURL(adr), 1000);
+    if (F?.f === f) { F.vor = { bild: b, f: v }; maleFoto(); }
+  } catch {}
 }
 function passeEin() {
   const r = leinwand.getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1);
@@ -357,7 +371,7 @@ function passeNach() {                                       // nach jeder Ände
 }
 new ResizeObserver(passeNach).observe(leinwand);
 const hin = c => [c[0] * F.b * F.z + F.x, c[1] * F.b * F.z + F.y], her = (x, y) => [(x - F.x) / F.z / F.b, (y - F.y) / F.z / F.b];
-const punkteJetzt = () => F.schritt === 'mass' ? F.f.eich.punkte : F.schritt === 'umriss' ? F.f.kontur : null;
+const punkteJetzt = () => F.schritt === 'mass' ? (istFront() ? gesetzt().map(k => F.f.eich.pkt[k]) : F.f.eich.punkte) : F.schritt === 'umriss' ? F.f.kontur : null;
 let fotoBestellt = false;
 function maleFoto() { if (!fotoBestellt) { fotoBestellt = true; requestAnimationFrame(() => { fotoBestellt = false; if (F) maleJetzt(st, hin, Math.min(2, devicePixelRatio || 1)); }); } }
 function maleJetzt(c, auf, d) {
@@ -372,11 +386,20 @@ function maleJetzt(c, auf, d) {
     if (e.art === 'strecke') zug(e.punkte, false, '#19c3ff', 3); else { zug(e.punkte.slice(0, 2), false, '#19c3ff', 3); zug(e.punkte.slice(2, 4), false, '#19c3ff', 3); }
     if (F.schritt === 'mass') e.punkte.forEach((q, i) => griff(q, i, '#0a66ff'));
   }
+  if (e.art === 'front' && F.schritt === 'mass') gesetzt().forEach((k, i) => { griff(e.pkt[k], i, '#0a66ff'); const [x, y] = auf(e.pkt[k]); c.font = '700 18px system-ui'; c.lineWidth = 4; c.strokeStyle = '#000'; c.strokeText(STELLEN[k][0], x + 11, y - 9); c.fillStyle = '#fff'; c.fillText(STELLEN[k][0], x + 11, y - 9); });
   F.f.stuecke.forEach((s, i) => {
     const [x, y] = auf([s.x, s.y]), r = s.r * F.b * F.z, w = F.schritt === 'stuecke' && i === F.wahl;
     c.beginPath(); c.arc(x, y, r, 0, 7); c.lineWidth = w ? 5 : 2.5; c.strokeStyle = w ? '#fff' : s.soll ? '#19c3ff' : s.erd ? '#ff8a00' : '#39ff14'; c.stroke();
     if (w) { c.lineWidth = 2.5; c.strokeStyle = '#c8102e'; c.stroke(); }
   });
+  const kl = e.art === 'front' && F.schritt === 'mass' && F.vor && !F.lupe && [gesetzt()[F.wahl], offeneStelle()].find(k => k === 'l1' || k === 'l2'), kp = kl && F.vor.f.eich.pkt['r' + kl[1]];
+  if (kp) {                                                  // Ausschnitt aus dem vorigen Foto: welches Stück ist gemeint?
+    const R = 66, b = F.vor.bild, q = R / (0.09 * b.naturalWidth), mx = R + 8, my = R + 8;
+    c.save(); c.beginPath(); c.arc(mx, my, R, 0, 7); c.clip(); c.fillStyle = '#111'; c.fill();
+    c.drawImage(b, mx - kp[0] * b.naturalWidth * q, my - kp[1] * b.naturalWidth * q, b.naturalWidth * q, b.naturalHeight * q);
+    c.restore(); c.beginPath(); c.arc(mx, my, R, 0, 7); c.lineWidth = 3; c.strokeStyle = '#f2b705'; c.stroke(); c.beginPath(); c.arc(mx, my, 6, 0, 7); c.fillStyle = '#0a66ff'; c.fill(); c.lineWidth = 2; c.strokeStyle = '#fff'; c.stroke();
+    c.font = '700 14px system-ui'; c.lineWidth = 4; c.strokeStyle = '#000'; c.strokeText('voriges Foto: ' + kl[1], 14, 2 * R + 26); c.fillStyle = '#fff'; c.fillText('voriges Foto: ' + kl[1], 14, 2 * R + 26);
+  }
   if (F.lupe) {                                              // Lupe, weil der Finger die Stelle verdeckt
     const [px, py] = F.lupe, B = leinwand.getBoundingClientRect().width, R = 62, mx = px < B / 2 ? B - R - 10 : R + 10, q = 2.6;
     c.save(); c.beginPath(); c.arc(mx, R + 10, R, 0, 7); c.clip(); c.fillStyle = '#111'; c.fill();
@@ -395,8 +418,9 @@ function leiste() {
       kamera = { k, brenn: F.f.brenn, zeit: Date.now() };
       db('ablage', 'put', kamera, 'kamera').then(() => melde('Gespeichert. Das gilt nur für dieses Handy und diese Zoomstufe.')).catch(() => melde('Speichern nicht möglich.'));
     });
-    const art = eingabe('Maßstab', wahl(MASS, e.art, w => { e.art = w; e.punkte = []; e.abstand = null; if (w === 'abstand') e.k = kamera?.k || null; F.wahl = -1; geaendert(F.p); leiste(); }));
-    if (e.art === 'scheiben') unten.push(art);
+    const art = eingabe('Maßstab', wahl(MASS, e.art, w => { e.art = w; e.pkt = e.pkt || {}; e.punkte = []; e.abstand = null; if (w === 'abstand') e.k = kamera?.k || null; F.wahl = -1; geaendert(F.p); leiste(); }));
+    if (e.art === 'front') unten.push(paar(art, feld('Gemessene Länge m', Holz.frontLaenge(F.p, F.s), w => { F.p.front = { ...F.p.front, [F.s]: lies(w) }; geaendert(F.p); text(); })));
+    else if (e.art === 'scheiben') unten.push(art);
     else if (e.art === 'abstand') unten.push(paar(art, zahlfeld('Handy bis Front m', 'weg')));
     else if (e.art === 'strecke') unten.push(paar(art, zahlfeld('Länge m', 'abstand')));
     else { lern.hidden = !kannLernen(); unten.push(art, paar(zahlfeld('Abstand der beiden m', 'abstand'), zahlfeld('Höhe m', 'latte'), zahlfeld('Handy bis Front m', 'weg')), lern); }
@@ -408,10 +432,16 @@ function leiste() {
     kn.push(knopf('Suchen', suche, 'haupt'));
     if (s) kn.push(gr(1 / 1.04), gr(1.04), knopf(s.erd ? 'Kein Erdstamm' : 'Erdstamm', () => { s.erd = !s.erd; fertigStueck(); }), knopf('Löschen', () => { F.f.stuecke.splice(F.wahl, 1); F.wahl = -1; fertigStueck(); }));
     else if (F.f.stuecke.length) kn.push(knopf('Alle löschen', v => { if (v.target.textContent === 'Alle löschen') { v.target.textContent = 'Wirklich alle?'; return; } F.f.stuecke = []; fertigStueck(); }));
-  } else if (F.schritt === 'umriss' || e.art === 'latten' || e.art === 'strecke') kn.push(knopf('Punkt löschen', () => { const l = punkteJetzt(); if (!l.length) return; l.splice(F.wahl < 0 ? l.length - 1 : F.wahl, 1); F.wahl = l.length - 1; geaendert(F.p); leiste(); }));
+  } else if (F.schritt === 'mass' && e.art === 'front') kn.push(knopf('Punkt löschen', () => { const l = gesetzt(); if (!l.length) return; delete e.pkt[l[F.wahl < 0 ? l.length - 1 : F.wahl]]; F.wahl = -1; geaendert(F.p); leiste(); }));
+  else if (F.schritt === 'umriss' || e.art === 'latten' || e.art === 'strecke') kn.push(knopf('Punkt löschen', () => { const l = punkteJetzt(); if (!l.length) return; l.splice(F.wahl < 0 ? l.length - 1 : F.wahl, 1); F.wahl = l.length - 1; geaendert(F.p); leiste(); }));
+  const alle = F.p.fotos[F.s], folgt = alle[alle.indexOf(F.f) + 1];
+  if (folgt) kn.push(knopf('Nächstes Foto', () => { const { p, s, schritt } = F; sichere(); oeffneFoto(p, s, folgt).then(() => { if (F?.f === folgt && schritt === 'mass') { F.schritt = 'mass'; leiste(); } }); }));
   kn.push(knopf('Ganzes Bild', () => { passeEin(); maleFoto(); }), knopf('Foto löschen', async v => {
     if (v.target.textContent === 'Foto löschen') { v.target.textContent = 'Wirklich löschen?'; return; }
-    const { p, s, f } = F; p.fotos[s] = p.fotos[s].filter(a => a !== f); await db('ablage', 'delete', 'foto-' + f.id).catch(() => {}); geaendert(p); fotoZu();
+    const { p, s, f } = F, nb = p.fotos[s], n = nb.indexOf(f);
+    for (const k of ['r1', 'r2']) delete nb[n - 1]?.eich.pkt?.[k];
+    for (const k of ['l1', 'l2']) delete nb[n + 1]?.eich.pkt?.[k];
+    p.fotos[s] = p.fotos[s].filter(a => a !== f); await db('ablage', 'delete', 'foto-' + f.id).catch(() => {}); geaendert(p); fotoZu();
   }));
   $('f-eingabe').replaceChildren(...unten);
   $('f-knoepfe').replaceChildren(...kn);
@@ -419,12 +449,15 @@ function leiste() {
   function text() {
     const m = Holz.masstab(F.f), n = e.punkte.length;
     let t;
-    if (F.schritt === 'mass' && e.art === 'scheiben') t = 'Klupp auf dieser Seite 2 bis 3 Stirnflächen mit Rinde und markiere sie rot. Tippe sie dann unter „3 Stücke“ an und trage den Durchmesser ein. ' + stand();
+    if (F.schritt === 'mass' && e.art === 'front') {
+      const k = offeneStelle(), i = frontFotos(F.p, F.s).findIndex(f => punkteOffen(F.p, F.s, f));
+      t = k ? `Tippe auf ${STELLEN[k][1]}.` : i >= 0 ? `Dieses Foto ist fertig. Im Foto ${i + 1} fehlen noch Punkte.` : !m ? 'Bitte die gemessene Länge eintragen.' : 'Maßstab steht. Weiter mit ' + (F.p.art === 'raum' ? 'dem Umriss.' : '„3 Stücke“.') + (Holz.pruefeKette(F.p.fotos[F.s])[0] ? ' ' + Holz.pruefeKette(F.p.fotos[F.s])[0].text : '');
+    } else if (F.schritt === 'mass' && e.art === 'scheiben') t = 'Klupp auf dieser Seite 2 bis 3 Stirnflächen mit Rinde und markiere sie rot. Tippe sie dann unter „3 Stücke“ an und trage den Durchmesser ein. ' + stand();
     else if (F.schritt === 'mass' && e.art === 'abstand') t = !e.k ? 'Dieses Handy ist noch nicht eingestellt: einmal ein Foto mit zwei Zollstöcken und gemessenem Abstand auswerten.' : !m ? 'Bitte den gemessenen Abstand vom Handy zur Front eintragen.' : kamera?.brenn && F.f.brenn && kamera.brenn !== F.f.brenn ? 'Achtung: andere Zoomstufe als beim Einstellen. Der Maßstab stimmt nicht.' : `Maßstab steht${F.f.brenn && kamera?.brenn ? '' : ', die Zoomstufe ließ sich nicht prüfen'}. Zoom immer auf 1× lassen.`;
     else if (F.schritt === 'mass') t = e.art === 'strecke' ? (n < 2 ? `Tippe auf das ${n ? 'rechte' : 'linke'} Ende der gemessenen Strecke, zum Beispiel einen Farbpunkt.` : m ? 'Maßstab steht. Er stimmt nur, wenn du gerade von vorn fotografiert hast.' : 'Bitte die gemessene Länge eintragen.')
       : n < 4 ? `Tippe auf: ${LATTEN[n]}.` : !m ? 'Bitte den Abstand der beiden Zollstöcke eintragen.' : verdreht() ? 'Die vier Punkte liegen nicht in der richtigen Reihenfolge. Bitte prüfen.' : 'Maßstab steht. Weiter mit dem Umriss.';
     else if (F.schritt === 'umriss') { const k = F.f.kontur; t = k.length < 3 ? 'Tippe rund um die Stirnflächen entlang, dicht am Holz. Unterlagen auslassen.' : m ? `Umrissene Fläche ${fix(Holz.inhalt(k.map(c => m(...c))), 2)} m². Punkte lassen sich verschieben.` : 'Umriss steht, der Maßstab fehlt noch.'; }
-    else { const s = F.f.stuecke[F.wahl], l = F.f.stuecke; t = s ? `Stück mit ${m ? fix(durchmesser(s, m), 1) + ' cm' : 'unbekanntem'} Durchmesser. Der Kreis soll die Rinde einschließen.${e.art === 'scheiben' ? ' ' + stand() : ''}` : l.length ? `${l.length} Stück markiert. Fehlende antippen, falsche antippen und löschen.${e.art === 'scheiben' ? ' ' + stand() : ''}` : e.art === 'scheiben' ? 'Tippe eine Stirnfläche an, die du gekluppt hast, und trage ihren Durchmesser ein.' : 'Tippe auf „Suchen“ oder markiere die Stücke von Hand.'; }
+    else { const s = F.f.stuecke[F.wahl], l = F.f.stuecke; t = s ? `Stück mit ${m ? fix(durchmesser(s, m), 1) + ' cm' : 'unbekanntem'} Durchmesser. ${e.art === 'front' && F.p.kante !== 'rinde' ? 'Der Kreis soll auf der Holzkante liegen, ohne Rinde.' : 'Der Kreis soll die Rinde einschließen.'}${e.art === 'scheiben' ? ' ' + stand() : ''}` : l.length ? `${l.length} Stück markiert. Fehlende antippen, falsche antippen und löschen.${e.art === 'scheiben' ? ' ' + stand() : ''}` : e.art === 'scheiben' ? 'Tippe eine Stirnfläche an, die du gekluppt hast, und trage ihren Durchmesser ein.' : 'Tippe auf „Suchen“ oder markiere die Stücke von Hand.'; }
     $('f-text').textContent = t;
     passeNach();
   }
@@ -526,6 +559,12 @@ const los = e => {
     F.wahl = F.f.stuecke.length - 1;
   } else {
     const l = punkteJetzt();
+    if (F.schritt === 'mass' && istFront()) {
+      const k = offeneStelle();
+      if (!k) return melde('Alle Punkte sind gesetzt. Ziehe einen Punkt, um ihn zu verschieben.');
+      const da = 'ab'.includes(k) ? null : F.f.stuecke.find(x => Math.hypot(x.x - q[0], x.y - q[1]) < x.r) || fange(q);   // Übergangspunkte rasten auf die Mitte der Stirnfläche ein
+      F.f.eich.pkt[k] = da ? [da.x, da.y] : q; F.wahl = -1; geaendert(F.p); return leiste();
+    }
     if (F.schritt === 'mass' && ['scheiben', 'abstand'].includes(F.f.eich.art)) return;
     if (F.schritt === 'mass' && l.length >= (F.f.eich.art === 'strecke' ? 2 : 4)) return melde('Alle Punkte sind gesetzt. Ziehe einen Punkt, um ihn zu verschieben.');
     if (F.schritt === 'mass') { l.push(q); F.wahl = l.length - 1; } else { l.splice(F.wahl < 0 ? l.length : F.wahl + 1, 0, q); F.wahl = F.wahl < 0 ? l.length - 1 : F.wahl + 1; }
@@ -543,12 +582,12 @@ function tabellen(l) {
   const K = t => ({ w: t, s: 1 }), z2 = w => ({ w, s: 2 }), pr = w => ({ w, s: 3 }), z1 = w => ({ w, s: 7 }), ko = w => ({ w, s: 4 });
   const datum = t => new Date(t).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
   const alle = l.map(p => ({ p, w: werte(p) })), J = '\n';
-  const uebersicht = [['Polter-Nr.', 'Los-Nr.', 'Betrieb', 'Abteilung', 'Datum', 'Aufnahme', 'Verfahren', 'Holzart', 'Sorte', 'Verw.', 'Bestelllänge m', 'Brutto rm', 'Red.-Faktor', 'Netto rm m. R.', 'Stück', 'Mittl. Ø o. R. cm', 'Menge fm o. R.', 'Foto: netto rm', 'Foto: Stück', 'Foto: fm o. R.', 'Foto: erwarteter Fehler ±', 'Foto: nachgemessen', 'Foto gegen Handmaß', 'Einstufung', 'Prüfhinweise', 'Breite (WGS84)', 'Länge (WGS84)', 'Lage durch', 'GPS ± m', 'Bemerkung', 'Rindenabzug', 'Foto: mittl. Ø m. R. cm', 'Foto: mittl. Ø o. R. cm'].map(K),
+  const uebersicht = [['Polter-Nr.', 'Los-Nr.', 'Betrieb', 'Abteilung', 'Datum', 'Aufnahme', 'Verfahren', 'Holzart', 'Sorte', 'Verw.', 'Bestelllänge m', 'Brutto rm', 'Red.-Faktor', 'Netto rm m. R.', 'Stück', 'Mittl. Ø o. R. cm', 'Menge fm o. R.', 'Foto: netto rm', 'Foto: Stück', 'Foto: fm o. R.', 'Foto: erwarteter Fehler ±', 'Foto: nachgemessen', 'Foto gegen Handmaß', 'Einstufung', 'Prüfhinweise', 'Breite (WGS84)', 'Länge (WGS84)', 'Lage durch', 'GPS ± m', 'Bemerkung', 'Rindenabzug', 'Foto: mittl. Ø m. R. cm', 'Foto: mittl. Ø o. R. cm', 'Foto: gemessene Länge vorne m', 'Foto: gemessene Länge hinten m'].map(K),
     ...alle.map(({ p, w: { hand: h, foto: f, menge } }) => { const r = p.art === 'raum', w = { hand: h, foto: f }; return [p.nr, p.los, p.betrieb, p.abteilung, datum(p.zeit), r ? 'Raummaß' : 'Stammholz', r ? 'Sektions-Raummaß (HVA 2.3.1)' : VERFAHREN[p.verfahren], holzText(p), p.sorte, p.vs, z2(p.laenge),
       r && h.fertig ? z2(h.brutto) : null, r && h.fertig ? z2(h.faktor) : null, r && h.fertig ? z2(h.netto) : null, !r && h.fertig ? h.stueck : null, !r && h.fertig ? z1(h.mittelD) : null, !r && h.fertig ? z2(h.fm) : null,
       r && f?.fertig ? z2(f.netto) : null, !r && f ? f.gezaehlt || null : null, !r && f?.fertig ? z2(f.fm) : null, !r && f?.fehler ? pr(f.fehler) : null, !r && f?.fertig ? f.kontrolle : null, h.fertig && f?.fertig ? pr(abweichung(p, w)) : null,
       h.hva ? 'Handmaß nach HVA vollständig' : h.fertig ? 'Handmaß, Hinweise beachten' : menge != null ? 'nur Foto, eigene Kontrolle' : 'unvollständig',
-      [...(p.verfahren === 'foto' ? [] : h.hinweise), ...(f?.hinweise || []).map(t => 'Foto: ' + t)].join(' '), ko(p.lat), ko(p.lon), p.lage, p.genau == null ? null : Math.round(p.genau), p.notiz, r ? null : p.rinde === 'ohRa' ? 'ohne Rinde gemessen' : p.rinde === 'maRa' ? `eigener Abzug ${alsText(p.rindeCm || 0)} cm` : `${Holz.ARTEN[p.holz[0].art][0]}, HVA Tab. 9`, !r && f?.fertig && p.rinde !== 'ohRa' ? z1(f.mittelR) : null, !r && f?.fertig ? z1(f.mittelD) : null]; })];
+      [...(p.verfahren === 'foto' ? [] : h.hinweise), ...(f?.hinweise || []).map(t => 'Foto: ' + t)].join(' '), ko(p.lat), ko(p.lon), p.lage, p.genau == null ? null : Math.round(p.genau), p.notiz, r ? null : f?.holzkante && !h.fertig ? 'keiner, Kreise liegen auf der Holzkante' : p.rinde === 'ohRa' ? 'ohne Rinde gemessen' : p.rinde === 'maRa' ? `eigener Abzug ${alsText(p.rindeCm || 0)} cm` : `${Holz.ARTEN[p.holz[0].art][0]}, HVA Tab. 9`, !r && f?.fertig && !f.holzkante && p.rinde !== 'ohRa' ? z1(f.mittelR) : null, !r && f?.fertig ? z1(f.mittelD) : null, ...['v', 'h'].map(s => frontFotos(p, s).length ? z2(Holz.frontLaenge(p, s)) : null)]; })];
   // Spalten A bis BH wie im Blatt „Sektionsraummaß“ der Datei „Holzaufnahme HEP“, damit sich die Werte dort einfügen lassen
   const zwanzig = Array.from({ length: 20 }, (_, i) => i), sekt = [[{ w: 'Sektions-Raummaß: Messwerte', s: 5 }], ['Spaltenfolge wie im Blatt „Sektionsraummaß“ der Datei „Holzaufnahme HEP“. Werte ab Zeile 6 dort einfügen (nur Werte).'], ['L_AB und L_B sind die Werte der Vorderseite. Ein x bei „Prüfen“ heißt: Hinten wurde eine andere Länge gemessen, die App rechnet dann je Seite getrennt.'], [],
     ['Polter-Nr.', 'Los-Nr.', 'Abt.', 'HA 1', '% 1', 'HA 2', '% 2', 'HA 3', '% 3', 'Sorte', 'VS', 'Güte', 'T m', 'L_AB m', 'L_S m', ...zwanzig.map(i => 'v' + (i + 1)), ...zwanzig.map(i => 'h' + (i + 1)), 'L_B m', 'H_B vorne', 'H_B hinten', 'Unterl. C rm', 'Prüfen (x)', 'L_AB hinten m', 'Brutto rm', 'Red.-Faktor', 'Netto rm m. R.'].map(K)];
@@ -566,8 +605,8 @@ function tabellen(l) {
   }
   const text = ['Polteraufnahme aus der App Holzaufnahme, Fassung ' + App.FASSUNG, `Erstellt am ${new Date().toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}, ${l.length} Polter.`, '', 'Gerechnet nach der Holzvermessungsanweisung (HVA) Rheinland-Pfalz, Version 3.1 vom 22.07.2024.',
     'Sektions-Raummaß (Kap. 2.3.1): Brutto = T × (L_S × Summe der Höhen + L_B × H_B), Mittel aus vorne und hinten, plus Unterlagen C. Netto = Brutto × Reduktionsfaktor (Tab. 18). Die Unterlagen werden mit reduziert.', 'Einzelstämme (Kap. 2.1): Durchmesser und Mittel auf ganze cm abgerundet, Rindenabzug nach Tab. 9, Festmeter je Stamm auf 0,01 gekürzt.', 'Stichproben und Foto: Volumenmittelstamm (Mittel der Einzelvolumen) × Gesamtstückzahl.',
-    'Foto bei Stammholz: Gemessen werden die Stirnflächen beider Enden. Ihr Mittel steht für den Mittendurchmesser. Die Spreizung zwischen dickem und dünnem Ende wird mit 1 cm Verjüngung je m Länge herausgerechnet (Annahme). Ganzzahlige Kluppmaße gelten als abgerundet, für den Maßstab kommt ein halber cm dazu. Danach folgt der Rindenabzug nach Tab. 9. Das Blatt „Durchmesser“ zeigt die Stirnflächen, wie sie im Foto gemessen sind. Der erwartete Fehler stammt aus einer Modellrechnung (Abholzigkeit 1 cm/m, 5 m Länge) und ist noch nicht an Referenzpoltern geprüft.', 'Fotomaße sind nur eigene Kontrolle. Als Verkaufsmaß sind fotooptische Maße nicht zulässig (Kap. 3.1.1.2 und 3.2.3.2).', '„Handmaß nach HVA vollständig“ heißt: Alle in der App prüfbaren Vorgaben sind erfüllt. Geeichte Kluppe, bündige Polterung und Lieferlänge prüft die App nicht.', 'Maßgeblich bleibt die Berechnung in HEP.'];
-  const blaetter = [{ name: 'Polter', kopfzeile: 1, breiten: [12, 10, 16, 11, 12, 12, 30, 24, 8, 8, 11, 11, 10, 12, 8, 11, 12, 12, 10, 12, 12, 12, 13, 28, 50, 14, 14, 10, 9, 30, 24, 13, 13], zeilen: uebersicht }];
+    'Maßstab der Fotos: die mit dem Band gemessene Polterlänge. Mehrere Fotos einer Seite werden über gemeinsame Stücke aneinandergelegt, doppelte Stücke am Übergang zählen einmal. Gekluppte Stirnflächen sind freiwillig und berichtigen ab 3 Stück alle Durchmesser. Ohne sie gilt die Auswahl, ob die Kreise auf der Holzkante (kein Abzug) oder außen auf der Rinde (Abzug nach Tab. 9) liegen.', 'Foto bei Stammholz: Gemessen werden die Stirnflächen beider Enden. Ihr Mittel steht für den Mittendurchmesser. Die Spreizung zwischen dickem und dünnem Ende wird mit 1 cm Verjüngung je m Länge herausgerechnet (Annahme). Ganzzahlige Kluppmaße gelten als abgerundet, für den Maßstab kommt ein halber cm dazu. Danach folgt der Rindenabzug nach Tab. 9. Das Blatt „Durchmesser“ zeigt die Stirnflächen, wie sie im Foto gemessen sind. Der erwartete Fehler stammt aus einer Modellrechnung (Abholzigkeit 1 cm/m, 5 m Länge) und ist noch nicht an Referenzpoltern geprüft.', 'Fotomaße sind nur eigene Kontrolle. Als Verkaufsmaß sind fotooptische Maße nicht zulässig (Kap. 3.1.1.2 und 3.2.3.2).', '„Handmaß nach HVA vollständig“ heißt: Alle in der App prüfbaren Vorgaben sind erfüllt. Geeichte Kluppe, bündige Polterung und Lieferlänge prüft die App nicht.', 'Maßgeblich bleibt die Berechnung in HEP.'];
+  const blaetter = [{ name: 'Polter', kopfzeile: 1, breiten: [12, 10, 16, 11, 12, 12, 30, 24, 8, 8, 11, 11, 10, 12, 8, 11, 12, 12, 10, 12, 12, 12, 13, 28, 50, 14, 14, 10, 9, 30, 24, 13, 13, 13, 13], zeilen: uebersicht }];
   if (sekt.length > 5) blaetter.push({ name: 'Sektionsraummaß', kopfzeile: 5, breiten: [12, 10, 10, 7, 6, 7, 6, 7, 6, 7, 6, 7, 8, 9, 7, ...Array(40).fill(6), 8, 9, 9, 10, 9, 10, 10, 10, 11], zeilen: sekt });
   if (staemme.length > 1) blaetter.push({ name: 'Einzelstämme', kopfzeile: 1, zeilen: staemme });
   if (klassen.length > 1) blaetter.push({ name: 'Stärkeklassen', kopfzeile: 1, breiten: [12, 11, 10, 13, 11, 11, 10, 12, 10], zeilen: klassen });
@@ -580,9 +619,52 @@ async function sende(l) {
   if (await gib(datei)) { l.forEach(p => { p.gesendet = Date.now(); }); await sichere(); zeigeListe(); }
 }
 
+// ---------- Sicherung: alle Polter mit Fotos und die Revierkarte in einer Datei ----------
+// Aufbau: kurze Kopfzeile mit den Längen der Teile, dann die Daten, dann die Fotos
+const SICHERUNG = 'Holzaufnahme Sicherung', KENNUNG = /^[\w-]{1,40}$/;
+function sicherTeil() {
+  const d = bau('div'), w = bau('input');
+  let datei = null;
+  const b = knopf('Sicherung erstellen', async () => {         // erst vorbereiten, dann teilen: das iPhone verlangt dafür ein eigenes Tippen
+    if (datei) return gib(datei);
+    b.disabled = true; b.textContent = 'Wird vorbereitet …';
+    try {
+      const fotos = polter.flatMap(p => [...p.fotos.v, ...p.fotos.h]).map(f => f.id), teile = [];
+      for (const i of fotos) { const r = await db('ablage', 'get', 'foto-' + i); if (!r) throw new Error('Ein Foto ist nicht mehr lesbar.'); teile.push(new Blob([r])); }
+      teile.unshift(new Blob([JSON.stringify({ polter, kamera, revier: App.revier(), fotos })]));
+      datei = new File([JSON.stringify({ art: SICHERUNG, laengen: teile.map(t => t.size) }) + '\n', ...teile], `Holzaufnahme-Sicherung_${tag()}.json`, { type: 'application/json' });
+      b.textContent = `Fertig (${zahl(datei.size / 1e6)} MB), jetzt speichern`;
+    } catch (e) { b.textContent = 'Sicherung erstellen'; melde(e.message || 'Sichern nicht möglich.'); }
+    b.disabled = false;
+  });
+  w.type = 'file'; w.hidden = true; w.id = 'sicherungsdatei';
+  w.onchange = () => { const f = w.files[0]; w.value = ''; if (f) ladeSicherung(f); };
+  d.append(bau('h2', 'Alles sichern'), bau('p', `Auf diesem Gerät: ${polter.length} Polter.`), bau('p', 'Alle Polter mit Fotos und die Revierkarte in einer Datei, zum Beispiel für ein neues App-Symbol oder ein neues Handy. Mit „In Dateien sichern“ ablegen.', 'leise'), reihe(b, knopf('Sicherung laden', () => w.click())), w);
+  return d;
+}
+async function ladeSicherung(d) {                              // ergänzt nur, vorhandene Polter bleiben unverändert
+  try {
+    const kaputt = () => new Error('Die Sicherung ist unvollständig oder beschädigt. Es wurde nichts geändert.');
+    if (!(await d.slice(0, 60).text()).startsWith(`{"art":"${SICHERUNG}"`)) throw new Error('Das ist keine Sicherung der Holzaufnahme.');
+    const kopf = (await d.slice(0, 100000).text()).split('\n')[0], l = JSON.parse(kopf).laengen;
+    if (!Array.isArray(l) || !l.length || !l.every(n => Number.isInteger(n) && n > 0) || kopf.length + 1 + l.reduce((a, n) => a + n, 0) !== d.size) throw kaputt();
+    let ab = kopf.length + 1;
+    const teil = l.map(n => d.slice(ab, ab += n)), s = JSON.parse(await teil[0].text());
+    if (!Array.isArray(s.polter) || !Array.isArray(s.fotos) || s.fotos.length !== l.length - 1 || !s.polter.every(p => p && KENNUNG.test(p.id) && ['raum', 'stamm'].includes(p.art) && Array.isArray(p.holz) && p.holz.every(h => Holz.ARTEN[h.art]) && ['v', 'h'].every(k => Array.isArray(p.fotos?.[k]) && p.fotos[k].every(f => KENNUNG.test(f.id) && s.fotos.includes(f.id))))) throw kaputt();
+    const neu = s.polter.filter(p => !polter.some(a => a.id === p.id));
+    for (const p of neu) for (const f of [...p.fotos.v, ...p.fotos.h]) await db('ablage', 'put', await teil[1 + s.fotos.indexOf(f.id)].arrayBuffer(), 'foto-' + f.id);
+    await db('ablage', 'put', [...polter, ...neu], 'polter'); polter = [...polter, ...neu];
+    if (s.kamera && !kamera) { kamera = s.kamera; await db('ablage', 'put', kamera, 'kamera'); }
+    if (s.revier && !App.revier()) await App.nimmRevier(s.revier);
+    navigator.storage?.persist?.();
+    zeigeListe();
+    melde(`Geladen: ${neu.length} von ${s.polter.length} Poltern neu. Jetzt vorhanden: ${polter.length}.`);
+  } catch (f) { melde(f instanceof SyntaxError ? 'Die Datei ist nicht lesbar.' : f.message || 'Laden nicht möglich.'); }
+}
+
 // ---------- Anschluss an die Karte ----------
 App.polter = {
-  beginne,
+  beginne, sicherTeil,
   orte: () => polter.filter(p => p.lat != null).map(p => [p.lon, p.lat]),
   male(stift) {
     for (const p of polter) {
