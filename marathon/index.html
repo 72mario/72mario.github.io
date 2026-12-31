@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://sgx.geodatenzentrum.de; connect-src 'self' https://brouter.de; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0f2a3f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Marathon">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<title>Marathon-Training</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="stylesheet" href="leaflet.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header><h1 id="kopf">Marathon-Training</h1><button id="einst" class="still" hidden>Einstellungen</button></header>
+<div id="neu" class="hinweis" hidden>Eine neue Fassung ist da. <button id="neuladen">Jetzt laden</button></div>
+<main>
+  <section id="s-start" hidden></section>
+  <section id="s-heute" hidden></section>
+  <section id="s-plan" hidden></section>
+  <section id="s-strecken" hidden>
+    <h2>Strecken</h2>
+    <p id="st-info" class="leise"></p>
+    <div class="reihe" role="group" aria-label="Art der Strecke" id="st-art">
+      <button data-art="runde" class="wahl an">Rundkurs</button><button data-art="ziel" class="wahl">Zu einem Ziel</button><button data-art="hand" class="wahl">Selbst zeichnen</button>
+    </div>
+    <div id="karte" aria-label="Karte"></div>
+    <div class="reihe"><button id="st-gps">Standort als Start</button><button id="st-tipp">Start auf Karte antippen</button></div>
+    <div id="st-form-runde" class="feldpaar">
+      <label>Länge in km<input id="st-km" type="number" inputmode="decimal" min="2" max="42" step="0.5" value="10"></label>
+      <label>Richtung<select id="st-richtung"><option value="">egal</option><option value="0">Norden</option><option value="45">Nordosten</option><option value="90">Osten</option><option value="135">Südosten</option><option value="180">Süden</option><option value="225">Südwesten</option><option value="270">Westen</option><option value="315">Nordwesten</option></select></label>
+      <label class="breit schalter"><input id="st-zwei" type="checkbox"> Zwei Runden mit Trinkstopp zu Hause (halbe Rundenlänge)</label>
+    </div>
+    <div id="st-form-ziel" hidden><label>Ziel in Düsseldorf, hin und zurück<select id="st-ziel"></select></label></div>
+    <div id="st-form-hand" hidden><p class="leise">Tippe die Strecke Punkt für Punkt auf die Karte. Gemessen wird erst die Luftlinie zwischen den Punkten. „Auf Wege legen“ macht daraus eine laufbare Strecke.</p>
+      <div class="reihe"><button id="st-zurueck">Letzten Punkt löschen</button><button id="st-schliessen">Zum Start schließen</button><button id="st-leeren">Neu beginnen</button></div></div>
+    <label>Untergrund<select id="st-profil"><option value="trekking">Überwiegend feste Wege und Radwege</option><option value="hiking-mountain">Bevorzugt Fuß- und Waldwege</option></select></label>
+    <button id="st-los" class="haupt">Strecke vorschlagen</button>
+    <div id="st-ergebnis" aria-live="polite"></div>
+    <h3>Gespeicherte Strecken</h3>
+    <div id="st-liste"></div>
+  </section>
+  <section id="s-koerper" hidden></section>
+  <section id="s-rennen" hidden></section>
+</main>
+<nav id="leiste" hidden>
+  <button data-seite="heute">Heute</button><button data-seite="plan">Plan</button><button data-seite="strecken">Strecken</button><button data-seite="koerper">Körper</button><button data-seite="rennen">Rennen</button>
+</nav>
+<dialog id="frage"><p id="frage-text"></p><div class="reihe"><button id="frage-nein">Abbrechen</button><button id="frage-ja" class="haupt">Einverstanden</button></div></dialog>
+<div id="meldung" role="status"></div>
+<input id="datei" type="file" accept=".json,application/json" hidden>
+<script src="leaflet.js"></script><script src="plan.js"></script><script src="gesundheit.js"></script><script src="strecken.js"></script><script src="app.js"></script>
+</body>
+</html>
