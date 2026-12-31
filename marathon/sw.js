@@ -1,6 +1,6 @@
 'use strict';
 // Hält nur die leere App offline bereit. Eingaben liegen getrennt im Speicher des Geräts, Karten werden nicht gespeichert.
-const STAND = 'marathon-1';
+const STAND = 'marathon-2';
 const DATEIEN = ['./', 'index.html', 'app.css', 'leaflet.css', 'leaflet.js', 'plan.js', 'gesundheit.js', 'strecken.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(STAND).then(c => c.addAll(DATEIEN.map(d => new Request(d, { cache: 'reload' }))))));
 self.addEventListener('message', e => { if (e.data === 'laden') self.skipWaiting(); });

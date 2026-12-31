@@ -1,7 +1,7 @@
 'use strict';
 // Oberfläche. Alle Eingaben bleiben im lokalen Speicher dieses Geräts.
 (() => {
-  const FASSUNG = '1', SPEICHER = 'marathon-daten';
+  const FASSUNG = '2', SPEICHER = 'marathon-daten';
   const RENNEN = { datum: '2027-04-18', name: 'Uniper Düsseldorf Marathon' };
   const TAGE = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'], TAGLANG = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
   const THEMEN = ['Achillessehne', 'Knie', 'Schienbein', 'Fuß oder Ferse', 'Hüfte oder Leiste', 'Rücken', 'Magen und Darm', 'Asthma', 'Herz oder Kreislauf', 'Eisenmangel', 'Regel unregelmäßig oder ausgeblieben', 'Früherer Ermüdungsbruch'];
@@ -302,7 +302,7 @@
   rechnen(); zeige('heute');
   if ('serviceWorker' in navigator) {
     const hatte = !!navigator.serviceWorker.controller; let neu = null;
-    const da = w => { if (hatte || navigator.serviceWorker.controller) { neu = w; $('neu').hidden = false; } };
+    const da = w => { if (hatte) { neu = w; $('neu').hidden = false; } };
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => {
       if (r.waiting) da(r.waiting);
       r.addEventListener('updatefound', () => { const w = r.installing; w.addEventListener('statechange', () => { if (w.state === 'installed') da(w); }); });
