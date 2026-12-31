@@ -3,31 +3,32 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: https://geo4.service24.rlp.de; connect-src 'self' https://geo4.service24.rlp.de; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: https://geo4.service24.rlp.de; connect-src 'self'; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#17402f">
+<meta name="theme-color" content="#4a2c17">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="FE mobil">
+<meta name="apple-mobile-web-app-title" content="Holzaufnahme">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="robots" content="noindex">
-<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?f=6.4">
-<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?f=6.4">
+<link rel="icon" type="image/png" href="holz-symbol-180.png">
+<link rel="apple-touch-icon" sizes="180x180" href="holz-symbol-180.png">
 <link rel="stylesheet" href="app.css">
-<title>FE mobil</title>
+<title>Holzaufnahme</title>
 </head>
 <body>
 <header>
+  <button id="neu" type="button" hidden>Neue Fassung verfügbar, jetzt laden</button>
   <form id="suche" role="search">
-    <input id="suchtext" type="search" placeholder="Waldort suchen, z. B. 3b" aria-label="Waldort suchen" autocomplete="off" autocapitalize="off">
+    <input id="suchtext" type="search" placeholder="Abteilung suchen, z. B. 3b" aria-label="Abteilung suchen" autocomplete="off" autocapitalize="off">
     <button type="submit">Suchen</button>
   </form>
-  <div id="kartenzeile"><p id="datenstand"></p><button id="b-karten" type="button">Karten</button></div>
+  <p id="datenstand"></p>
 </header>
 <main>
-  <canvas id="karte" aria-label="Waldortkarte"></canvas>
+  <canvas id="karte" aria-label="Revierkarte"></canvas>
   <div id="knoepfe">
-    <button id="b-ebenen" type="button">Ebenen</button>
+    <button id="b-ebenen" type="button">Karte</button>
     <button id="b-plus" type="button" aria-label="Vergrößern">+</button>
     <button id="b-minus" type="button" aria-label="Verkleinern">−</button>
     <button id="b-alles" type="button">Revier</button>
@@ -37,31 +38,25 @@
 </main>
 <nav>
   <button id="b-ort" type="button">Mein Standort</button>
-  <button id="b-notiz" type="button">Neue Notiz</button>
-  <button id="b-liste" type="button">Notizen</button>
-  <button id="b-zeichnen" type="button">Zeichnen</button>
+  <button id="b-raum" type="button">Raummaß</button>
+  <button id="b-stamm" type="button">Stammholz</button>
+  <button id="b-polter" type="button">Polterliste</button>
   <button id="b-daten" type="button">Daten</button>
 </nav>
-<div id="zeichner" hidden>
-  <b id="z-wert" aria-live="off"></b>
-  <p id="z-text"></p>
-  <div id="z-knoepfe">
-    <button id="z-lauf" type="button">Ablaufen</button>
-    <button id="z-gps" type="button">GPS-Punkt</button>
-    <button id="z-weg" type="button">Punkt löschen</button>
-    <button id="z-ab" type="button">Abbrechen</button>
-    <button id="z-fertig" type="button">Fertig</button>
-  </div>
-</div>
 <section id="blatt" hidden aria-live="polite">
   <div id="blattkopf"><h1 id="blatttitel"></h1><button id="blattzu" type="button">Schließen</button></div>
   <div id="blattinhalt"></div>
 </section>
-<input id="datei" type="file" class="versteckt" tabindex="-1" aria-hidden="true">
-<input id="pdfdatei" type="file" class="versteckt" tabindex="-1" aria-hidden="true">
-<input id="sicherungsdatei" type="file" class="versteckt" tabindex="-1" aria-hidden="true">
-<script src="beispiel.js"></script>
-<script src="karten.js"></script>
-<script src="app.js"></script>
+<section id="foto" hidden aria-label="Polterfoto auswerten">
+  <div id="f-kopf"><button id="f-mass" type="button">1 Maßstab</button><button id="f-umriss" type="button">2 Umriss</button><button id="f-stuecke" type="button">3 Stücke</button><button id="f-zu" type="button">Fertig</button></div>
+  <canvas id="f-bild"></canvas>
+  <div id="f-fuss"><p id="f-text" role="status"></p><div id="f-eingabe"></div><div id="f-knoepfe"></div></div>
+</section>
+<input id="datei" type="file" accept=".json,.geojson,application/json,application/geo+json" hidden>
+<script src="polter-rechnen.js"></script>
+<script src="erkennung.js"></script>
+<script src="excel.js"></script>
+<script src="karte.js"></script>
+<script src="polter.js"></script>
 </body>
 </html>

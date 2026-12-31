@@ -1,5 +1,5 @@
 *{box-sizing:border-box;min-width:0}
-:root{--tief:#17402f;--grund:#fff;--schrift:#14211b;--leise:#51625a;--linie:#cfd8d3;--akzent:#c8102e;--hell:#e9f0ec}
+:root{--tief:#4a2c17;--grund:#fff;--schrift:#21180f;--leise:#5f5247;--linie:#dcd2c7;--akzent:#c8102e;--hell:#f3ece4}
 html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
 body{display:flex;flex-direction:column;background:var(--tief);color:var(--schrift);font:16px/1.4 -apple-system,system-ui,"Segoe UI",sans-serif;-webkit-text-size-adjust:100%}
 [hidden]{display:none!important}
@@ -11,7 +11,6 @@ header{padding:calc(env(safe-area-inset-top) + 8px) 12px 6px;color:#fff}
 #suchtext{flex:1;min-height:44px;border:0;border-radius:8px;padding:0 12px;background:#fff;color:var(--schrift)}
 #suche button{color:var(--schrift)}
 #datenstand{margin:6px 0 0;font-size:14px;font-weight:600}
-#datenstand.beispiel{background:#f2b705;color:#201a00;border-radius:6px;padding:3px 8px}
 main{position:relative;flex:1;background:#eef1ec;overflow:hidden}
 #karte{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
 #knoepfe{position:absolute;right:10px;top:10px;display:flex;flex-direction:column;gap:8px;align-items:flex-end}
@@ -19,22 +18,13 @@ main{position:relative;flex:1;background:#eef1ec;overflow:hidden}
 #fuss{position:absolute;left:0;right:0;bottom:0;display:flex;justify-content:space-between;gap:8px;padding:3px 8px;font-size:12px;background:#ffffffd9;pointer-events:none}
 #meldung{position:absolute;left:12px;right:12px;bottom:32px;margin:0;padding:10px 12px;border-radius:8px;background:var(--schrift);color:#fff;font-size:15px}
 nav{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;padding:8px 8px calc(env(safe-area-inset-bottom) + 8px)}
-nav button{padding:4px 2px;font-size:13px;line-height:1.15;background:#2b5a45;color:#fff}
+nav button{padding:4px 1px;font-size:12px;line-height:1.15;background:#6f4526;color:#fff}
 nav button[aria-pressed=true]{background:#f2b705;color:#201a00}
-#zeichner{color:#fff;padding:8px 10px calc(env(safe-area-inset-bottom) + 8px)}
-#z-wert{display:block;font-size:20px;font-variant-numeric:tabular-nums}
-#z-text{margin:2px 0 8px;font-size:14px;min-height:2.8em}
-#z-knoepfe{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
-#z-knoepfe button{grid-column:span 2;padding:4px;font-size:14px;line-height:1.15;background:#2b5a45;color:#fff}
-#z-knoepfe button:nth-child(n+4){grid-column:span 3}
-#z-knoepfe button:disabled{opacity:.45}
-#z-knoepfe button[aria-pressed=true]{background:#f2b705;color:#201a00}
-#z-knoepfe #z-fertig{background:#fff;color:var(--schrift)}
 .warnung{background:#fff1c9;color:#4a3500;border-radius:8px;padding:8px 10px}
 .feld input{width:100%;border:1px solid #8b9b93;border-radius:8px;padding:10px;background:#fff}
 #blatt{position:fixed;left:0;right:0;bottom:0;max-height:62%;display:flex;flex-direction:column;background:var(--grund);border-radius:14px 14px 0 0;box-shadow:0 -4px 20px #0006;z-index:5}
 #blattkopf{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px 8px;border-bottom:1px solid var(--linie)}
-#blattkopf button{background:var(--hell);flex:none}
+#blattkopf button{background:var(--hell)}
 h1{font-size:21px;line-height:1.2;margin:0}
 h2{font-size:16px;margin:18px 0 6px}
 #blattinhalt{overflow-y:auto;-webkit-overflow-scrolling:touch;padding:10px 16px calc(env(safe-area-inset-bottom) + 18px)}
@@ -57,22 +47,39 @@ h2{font-size:16px;margin:18px 0 6px}
 .knopfreihe button{background:var(--hell)}
 .knopfreihe .haupt{background:var(--tief);color:#fff}
 .knopfreihe .weg{background:#fbe6e9;color:#8c0a20}
-.notiz{border-top:1px solid var(--linie);padding:10px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+#neu{width:100%;margin-bottom:8px;background:#f2b705;color:#201a00}
+#blatt.voll{max-height:calc(100% - env(safe-area-inset-top) - 8px);height:100%}
+.paar{display:flex;gap:10px;align-items:flex-end}.paar>*{flex:1}
+.feld select{min-height:44px}.feld input{min-height:44px}
+h3{font-size:15px;margin:0 0 4px}
+.seite{border:1px solid var(--linie);border-radius:10px;padding:10px;margin:10px 0}
+.hoehe{display:grid;grid-template-columns:1fr 84px 62px;gap:8px;align-items:center;margin:6px 0;font-size:15px}
+.hoehe input{min-height:44px;border:1px solid #8b9b93;border-radius:8px;padding:0 10px;text-align:right;background:#fff}
+.hoehe output{font-variant-numeric:tabular-nums;text-align:right;color:var(--leise)}
+.hoehe.unklar input{border:2px solid #c8102e;background:#fbe6e9}
+.ergebnis{border-bottom:1px solid var(--linie);padding-bottom:6px}
+.gut{background:#dff1e3;color:#0f3d20;border-radius:8px;padding:8px 10px}
+.hinweise{margin:6px 0;padding-left:18px;font-size:14px;color:#6b4a00}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:14px;margin:8px 0}
+caption{text-align:left;font-weight:600;padding:4px 0}
+th,td{text-align:right;padding:4px 6px;border-top:1px solid var(--linie)}th:first-child,td:first-child{text-align:left}
+.stamm{display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px solid var(--linie);padding:4px 0;font-size:15px}
+.stamm button{min-width:44px;background:#fbe6e9;color:#8c0a20}
+.zaehlkopf{display:flex;justify-content:space-between;align-items:center;gap:8px;font-weight:600;margin:12px 0 6px}
+.zaehlkopf button{background:var(--hell)}.zaehlkopf button[aria-pressed=true]{background:#c8102e;color:#fff}
+.striche{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
+.striche button{background:var(--hell);padding:4px 0;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.1}
+.striche span{font-size:13px;min-height:15px}.striche .da{background:var(--tief);color:#fff}
+.fotos{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.fotos button{background:var(--hell)}
+#foto{position:fixed;inset:0;z-index:8;display:flex;flex-direction:column;background:#111;color:#fff}
+#f-kopf{display:flex;gap:6px;padding:calc(env(safe-area-inset-top) + 8px) 8px 8px}
+#f-kopf button{flex:1;padding:0 4px;font-size:14px;background:#6f4526;color:#fff}
+#f-kopf button[aria-pressed=true]{background:#f2b705;color:#201a00}#f-kopf #f-zu{background:#fff;color:var(--schrift)}
+#f-bild{flex:1;width:100%;min-height:0;touch-action:none;display:block}
+#f-fuss{padding:8px 10px calc(env(safe-area-inset-bottom) + 8px)}
+#f-text{margin:0 0 6px;font-size:15px;min-height:2.8em}
+#f-eingabe .feld{margin:0 0 8px}#f-eingabe span{font-size:13px}#f-eingabe input,#f-eingabe select{color:var(--schrift);padding:8px}
+#f-knoepfe{display:flex;flex-wrap:wrap;gap:6px}#f-knoepfe button{flex:1 1 auto;padding:0 8px;font-size:14px;background:#6f4526;color:#fff}#f-knoepfe .haupt{background:#f2b705;color:#201a00}
+#meldung{z-index:9}
+body:has(#foto:not([hidden])) #meldung,body:has(#blatt.voll:not([hidden])) #meldung{position:fixed;bottom:auto;top:calc(env(safe-area-inset-top) + 64px)}
 @media(min-width:800px){#blatt{left:auto;width:420px;top:0;max-height:none;border-radius:0}}
-progress{width:100%;height:14px;accent-color:var(--tief)}
-.versteckt{position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none}
-
-#kartenzeile{display:flex;align-items:center;gap:10px;margin-top:6px}
-#kartenzeile #datenstand{flex:1;margin:0;overflow-wrap:anywhere}
-#kartenzeile #datenstand.gross{font-size:18px;line-height:1.2}
-#b-karten{background:#f2b705;color:#201a00;flex:none}
-.karteneintrag{display:flex;gap:8px;margin:8px 0}
-.karteneintrag button{background:var(--hell)}
-.karteneintrag .kartenknopf{flex:1;text-align:left;padding:10px 12px;border:2px solid transparent}
-.kartenknopf b,.kartenknopf span{display:block}
-.kartenknopf span{font-weight:400;font-size:14px;color:var(--leise)}
-.karteneintrag .kartenknopf[aria-pressed=true]{border-color:var(--tief)}
-.zeichenwahl{display:grid;grid-template-columns:repeat(auto-fill,minmax(98px,1fr));gap:6px}
-.zeichenwahl button{display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 2px;background:var(--hell);border:2px solid transparent;font-size:13px;line-height:1.15}
-.zeichenwahl button[aria-pressed=true]{border-color:var(--tief);background:#fff1c9}
-.zeichenwahl canvas{width:34px;height:34px}

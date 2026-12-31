@@ -1,14 +1,14 @@
 {
-  "name": "FE mobil",
-  "short_name": "FE mobil",
+  "name": "Holzaufnahme",
+  "short_name": "Holzaufnahme",
   "lang": "de",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#17402f",
-  "theme_color": "#17402f",
+  "background_color": "#4a2c17",
+  "theme_color": "#4a2c17",
   "icons": [
-    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }
+    { "src": "holz-symbol-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "holz-symbol-512.png", "sizes": "512x512", "type": "image/png" }
   ]
 }
